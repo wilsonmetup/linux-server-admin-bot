@@ -14,13 +14,14 @@ from bot.utils import (
     format_disk_metrics,
     format_memory_metrics,
     format_system_status,
-    format_top_processes,
     get_back_to_main_keyboard,
     get_container_detail_keyboard,
     get_container_list_keyboard,
     get_docker_back_keyboard,
     get_docker_menu_keyboard,
     get_main_menu_keyboard,
+    is_authorized,
+    rate_limit_wait,
 )
 from config import EMOJI, get_logger, settings
 
@@ -67,12 +68,16 @@ class CallbackHandlers:
             context: Bot context
         """
         query = update.callback_query
-        await query.answer()
+
+        if not is_authorized(update):
+            return
 
         user = update.effective_user
-        if not user or user.id not in settings.allowed_user_ids:
-            await query.edit_message_text("🔒 Access denied.")
+        wait_time = rate_limit_wait(user.id, settings.rate_limit_calls, settings.rate_limit_period)
+        if wait_time:
+            await query.answer(f"Rate limit: wait {wait_time} seconds.")
             return
+        await query.answer()
 
         data = query.data
         logger.info(f"Callback from user {user.id}: {data}")
@@ -91,16 +96,10 @@ class CallbackHandlers:
                 await self._handle_memory(query, context)
             elif data == "cmd_disk":
                 await self._handle_disk(query)
-            elif data == "cmd_network":
-                await self._handle_network(query)
-            elif data == "cmd_top":
-                await self._handle_top(query, context)
             elif data == "cmd_temp":
                 await self._handle_temp(query)
             elif data == "cmd_uptime":
                 await self._handle_uptime(query)
-            elif data == "cmd_services":
-                await self._handle_services(query)
             elif data == "cmd_alerts":
                 await self._handle_alerts(query)
             elif data == "cmd_help":
@@ -120,15 +119,6 @@ class CallbackHandlers:
             elif data.startswith("docker_detail|"):
                 container_id = data.split("|")[1]
                 await self._handle_docker_detail(query, container_id)
-            elif data.startswith("docker_start|"):
-                container_id = data.split("|")[1]
-                await self._handle_docker_action(query, container_id, "start")
-            elif data.startswith("docker_stop|"):
-                container_id = data.split("|")[1]
-                await self._handle_docker_action(query, container_id, "stop")
-            elif data.startswith("docker_restart|"):
-                container_id = data.split("|")[1]
-                await self._handle_docker_action(query, container_id, "restart")
             elif data == "noop":
                 pass  # Do nothing for pagination indicator
 
@@ -220,57 +210,6 @@ class CallbackHandlers:
             reply_markup=get_back_to_main_keyboard()
         )
 
-    async def _handle_network(self, query) -> None:
-        """Handle network callback."""
-        networks = self.system_monitor.get_network_metrics()
-        
-        if not networks:
-            await query.edit_message_text(
-                "No network interfaces found.",
-                reply_markup=get_back_to_main_keyboard()
-            )
-            return
-
-        message = f"{EMOJI['network']} *NETWORK INTERFACES*\n\n"
-
-        for net in networks:
-            if net.interface == "lo":
-                continue
-            
-            interface_name = escape_markdown(net.interface)
-            message += (
-                f"*{interface_name}*\n"
-                f"  ↓ RX: {escape_markdown(f'{net.bytes_recv_mb:.2f}')} MB\n"
-                f"  ↑ TX: {escape_markdown(f'{net.bytes_sent_mb:.2f}')} MB\n"
-                f"  📦 Packets: {net.packets_recv} / {net.packets_sent}\n\n"
-            )
-
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_top(self, query, context) -> None:
-        """Handle top processes callback."""
-        processes = self.system_monitor.get_top_processes(limit=10)
-        message = format_top_processes(processes)
-        
-        # Generate chart
-        processes_data = [
-            {"name": p.name, "cpu_percent": p.cpu_percent} for p in processes
-        ]
-        chart_buf = chart_generator.generate_process_chart(processes_data)
-        
-        await _safe_delete_message(query.message)
-        await context.bot.send_photo(
-            chat_id=query.message.chat_id,
-            photo=chart_buf,
-            caption=message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
     async def _handle_alerts(self, query) -> None:
         """Handle alerts callback."""
         active_alerts = self.alert_manager.get_active_alerts()
@@ -303,11 +242,8 @@ class CallbackHandlers:
         message += "`/cpu` \\- CPU information\n"
         message += "`/memory` \\- Memory usage\n"
         message += "`/disk` \\- Disk usage\n"
-        message += "`/network` \\- Network stats\n"
-        message += "`/top` \\- Top processes\n"
         message += "`/temp` \\- System temperature\n"
-        message += "`/uptime` \\- System uptime\n"
-        message += "`/services` \\- Services status\n\n"
+        message += "`/uptime` \\- System uptime\n\n"
         
         message += "*🔔 Alerts*\n"
         message += "`/alerts` \\- Alert configuration\n\n"
@@ -403,60 +339,6 @@ class CallbackHandlers:
         message += f"⏱️ *Uptime:* {uptime_str}\n\n"
         message += f"🔄 *Last boot:* {boot_str}\n\n"
         
-        message += f"👥 *Logged in users:* {info['users_count']}\n"
-        
-        if info["users"]:
-            for user in info["users"][:5]:
-                user_name = escape_markdown(user["name"])
-                terminal = escape_markdown(user["terminal"])
-                since = escape_markdown(user["started"].strftime("%H:%M"))
-                message += f"  • {user_name} \\({terminal}\\) since {since}\n"
-        
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_services(self, query) -> None:
-        """Handle services callback."""
-        services = self.system_monitor.get_services_status()
-
-        if not services:
-            message = (
-                f"{EMOJI['warning']} No systemd services found\\.\n\n"
-                f"_This may happen if:_\n"
-                f"• System doesn't use systemd\n"
-                f"• No common services installed\n"
-                f"• systemctl is not available"
-            )
-            await query.edit_message_text(
-                message,
-                parse_mode="MarkdownV2",
-                reply_markup=get_back_to_main_keyboard()
-            )
-            return
-
-        message = f"{EMOJI['services']} *SERVICES STATUS*\n\n"
-
-        running = [s for s in services if s["is_running"]]
-        stopped = [s for s in services if not s["is_running"]]
-
-        if running:
-            message += f"🟢 *Active \\({len(running)}\\):*\n"
-            for svc in running:
-                name = escape_markdown(svc["name"])
-                sub = escape_markdown(svc["sub_state"])
-                message += f"  • {name} \\({sub}\\)\n"
-            message += "\n"
-
-        if stopped:
-            message += f"🔴 *Inactive \\({len(stopped)}\\):*\n"
-            for svc in stopped:
-                name = escape_markdown(svc["name"])
-                status = escape_markdown(svc["status"])
-                message += f"  • {name} \\({status}\\)\n"
-
         await query.edit_message_text(
             message,
             parse_mode="MarkdownV2",
@@ -575,7 +457,7 @@ class CallbackHandlers:
         status_emoji = self.docker_manager.get_status_emoji(container.status)
         name = escape_markdown(container.name)
         image = escape_markdown(container.image[:40])
-        status = escape_markdown(container.status)
+        status = escape_markdown(container.uptime or container.status)
 
         message = f"{status_emoji} *{name}*\n\n"
         message += f"*Status:* {status}\n"
@@ -617,61 +499,8 @@ class CallbackHandlers:
             created = escape_markdown(container.created)
             message += f"*Created:* {created}\n"
 
-        if container.started and container.status == 'running':
-            started = escape_markdown(container.started)
-            message += f"*Started:* {started}\n"
-
-        if container.restart_count > 0:
-            message += f"*Restarts:* {container.restart_count}\n"
-
         await query.edit_message_text(
             message,
             parse_mode="MarkdownV2",
-            reply_markup=get_container_detail_keyboard(container_id, container.status)
+            reply_markup=get_container_detail_keyboard(container.short_id)
         )
-
-    async def _handle_docker_action(self, query, container_id: str, action: str) -> None:
-        """Handle Docker container actions (start/stop/restart)."""
-        if not self.docker_manager or not self.docker_manager.is_available():
-            await query.edit_message_text(
-                f"{EMOJI['error']} Docker is not available\\.",
-                parse_mode="MarkdownV2",
-                reply_markup=get_back_to_main_keyboard()
-            )
-            return
-
-        # Show processing message
-        action_emoji = {"start": "▶️", "stop": "⏹️", "restart": "🔄"}
-        action_text = {"start": "Starting", "stop": "Stopping", "restart": "Restarting"}
-        
-        await query.edit_message_text(
-            f"{action_emoji.get(action, '⏳')} {action_text.get(action, 'Processing')} container\\.\\.\\.",
-            parse_mode="MarkdownV2"
-        )
-
-        # Execute action
-        if action == "start":
-            success, message = self.docker_manager.start_container(container_id)
-        elif action == "stop":
-            success, message = self.docker_manager.stop_container(container_id)
-        elif action == "restart":
-            success, message = self.docker_manager.restart_container(container_id)
-        else:
-            success, message = False, "Unknown action"
-
-        if success:
-            result_emoji = EMOJI['success']
-        else:
-            result_emoji = EMOJI['error']
-
-        # Show result briefly, then refresh detail view
-        escaped_message = escape_markdown(message)
-        await query.edit_message_text(
-            f"{result_emoji} {escaped_message}",
-            parse_mode="MarkdownV2"
-        )
-
-        # Wait a moment then show updated container detail
-        import asyncio
-        await asyncio.sleep(1.5)
-        await self._handle_docker_detail(query, container_id)

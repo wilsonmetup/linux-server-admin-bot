@@ -1,97 +1,75 @@
-version: '3.8'
+# Read-only bot: it reaches Docker only through the proxy, which allows just the four GET calls below.
+# /containers/<id>/json stays closed on purpose: it returns the env variables, passwords included.
+name: linux-server-admin-bot
 
 services:
   linux-server-admin-bot:
-    # Use pre-built image from GitHub Container Registry
-    image: ghcr.io/artcc/linux-server-admin-bot:latest
-    
-    # Uncomment below to build locally instead of using registry image
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
-    
+    image: linux-server-admin-bot:v0.1.0
+    build: .
     container_name: linux-server-admin-bot
     restart: unless-stopped
-    
-    # Alternative: Load from .env file (uncomment and comment 'environment' section below)
-    # env_file:
-    #   - .env
-    
-    # Environment variables - can be set in Portainer or .env file
+    depends_on:
+      - docker-proxy
     environment:
-      # Required variables
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
-      - TELEGRAM_ALLOWED_USER_IDS=${TELEGRAM_ALLOWED_USER_IDS}
-      
-      # Optional variables (with default values)
-      - CPU_ALERT_THRESHOLD=${CPU_ALERT_THRESHOLD:-80}
-      - MEMORY_ALERT_THRESHOLD=${MEMORY_ALERT_THRESHOLD:-80}
-      - DISK_ALERT_THRESHOLD=${DISK_ALERT_THRESHOLD:-90}
-      - ALERT_CHECK_INTERVAL=${ALERT_CHECK_INTERVAL:-300}
-      - ALERT_COOLDOWN=${ALERT_COOLDOWN:-600}
-      - RATE_LIMIT_CALLS=${RATE_LIMIT_CALLS:-10}
-      - RATE_LIMIT_PERIOD=${RATE_LIMIT_PERIOD:-60}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-    
-    # Volumes for monitoring host system
-    volumes:
-      # Host system metrics
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      
-      # Docker socket for container management (rw needed for start/stop/restart)
-      - /var/run/docker.sock:/var/run/docker.sock
-      
-      # Bot logs (persistent)
-      - ./logs:/app/logs
-    
-    # Use host network for better system monitoring
-    network_mode: host
-
-    # Share host PID namespace to see host processes
-    # Required for /top command to show host processes instead of container processes
-    pid: host
-
-    # Add docker group to access Docker socket
-    # Run 'stat -c '%g' /var/run/docker.sock' on host to get the correct GID
-    group_add:
-      - "111"  # Docker group GID (adjust if different on your system, use: stat -c '%g' /var/run/docker.sock)
-
-    # Security options
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set it in .env}
+      TELEGRAM_ALLOWED_USER_IDS: ${TELEGRAM_ALLOWED_USER_IDS:?set it in .env}
+      CPU_ALERT_THRESHOLD: ${CPU_ALERT_THRESHOLD:-80}
+      MEMORY_ALERT_THRESHOLD: ${MEMORY_ALERT_THRESHOLD:-80}
+      DISK_ALERT_THRESHOLD: ${DISK_ALERT_THRESHOLD:-90}
+      ALERT_CHECK_INTERVAL: ${ALERT_CHECK_INTERVAL:-300}
+      ALERT_COOLDOWN: ${ALERT_COOLDOWN:-600}
+      RATE_LIMIT_CALLS: ${RATE_LIMIT_CALLS:-30}
+      RATE_LIMIT_PERIOD: ${RATE_LIMIT_PERIOD:-60}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Europe/Rome}
+      DOCKER_HOST: tcp://docker-proxy:2375
+    networks:
+      - docker-api
+      - telegram
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
-    
-    # Drop dangerous capabilities - container can READ processes but NOT kill them
-    cap_drop:
-      - KILL        # Cannot send signals to host processes
-      - SYS_PTRACE  # Cannot debug/trace host processes
-    
-    # Resource limits (adjust as needed)
-    deploy:
-      resources:
-        limits:
-          cpus: '1.0'
-          memory: 512M
-        reservations:
-          cpus: '0.5'
-          memory: 256M
-    
-    # Logging configuration
-    logging:
-      driver: "json-file"
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    logging: &logging
+      driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-    
-    # Health check
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
 
-# Optional: Use volumes for logs if you want them managed by Docker
-volumes:
-  bot_logs:
-    driver: local
+  docker-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    restart: unless-stopped
+    user: "65534:${DOCKER_GID:-0}"
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=linux-server-admin-bot
+      - -allowGET=(/v1\.[0-9]+)?/(_ping|version|containers/json|containers/[0-9a-f]+/stats)
+      - -allowhealthcheck
+    healthcheck:
+      test: ["CMD", "./healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    pids_limit: 50
+    logging: *logging
+
+networks:
+  docker-api:
+    internal: true
+  telegram:

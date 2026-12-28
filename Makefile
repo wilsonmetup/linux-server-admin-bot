@@ -10,8 +10,7 @@ install: ## Install dependencies
 	pip install -r requirements.txt
 
 dev: ## Install development dependencies
-	pip install -r requirements.txt
-	pip install pytest pytest-asyncio pytest-cov black ruff mypy
+	pip install -r requirements-dev.txt
 
 test: ## Run tests
 	pytest
@@ -42,33 +41,33 @@ clean: ## Clean up cache and build artifacts
 	rm -rf build/
 
 build: ## Build Docker image
-	docker-compose build
+	docker compose build
 
 up: ## Start bot in detached mode
-	docker-compose up -d
+	docker compose up -d
 
 down: ## Stop and remove containers
-	docker-compose down
+	docker compose down
 
 logs: ## Follow bot logs
-	docker-compose logs -f
+	docker compose logs -f
 
 restart: ## Restart bot
-	docker-compose restart
+	docker compose restart
 
 stop: ## Stop bot
-	docker-compose stop
+	docker compose stop
 
 status: ## Show container status
-	docker-compose ps
+	docker compose ps
 
 shell: ## Open shell in container
-	docker-compose exec linux-server-admin-bot /bin/bash
+	docker compose exec linux-server-admin-bot /bin/bash
 
 update: ## Update and restart bot
 	git pull
-	docker-compose build
-	docker-compose up -d
+	docker compose build
+	docker compose up -d
 	@echo "Bot updated and restarted!"
 
 env: ## Create .env from example

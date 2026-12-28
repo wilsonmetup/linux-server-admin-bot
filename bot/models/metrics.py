@@ -96,46 +96,6 @@ class DiskMetrics:
 
 
 @dataclass
-class NetworkMetrics:
-    """Network interface metrics."""
-
-    interface: str
-    bytes_sent: int
-    bytes_recv: int
-    packets_sent: int
-    packets_recv: int
-    errors_in: int = 0
-    errors_out: int = 0
-    drops_in: int = 0
-    drops_out: int = 0
-    timestamp: datetime = field(default_factory=datetime.now)
-
-    @property
-    def bytes_sent_mb(self) -> float:
-        """Bytes sent in MB."""
-        return self.bytes_sent / (1024**2)
-
-    @property
-    def bytes_recv_mb(self) -> float:
-        """Bytes received in MB."""
-        return self.bytes_recv / (1024**2)
-
-
-@dataclass
-class ProcessInfo:
-    """Process information."""
-
-    pid: int
-    name: str
-    cpu_percent: float
-    memory_percent: float
-    memory_mb: float
-    status: str
-    username: str = ""
-    create_time: Optional[datetime] = None
-
-
-@dataclass
 class Alert:
     """System alert."""
 

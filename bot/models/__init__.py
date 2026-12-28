@@ -4,8 +4,6 @@ from bot.models.metrics import (
     CPUMetrics,
     DiskMetrics,
     MemoryMetrics,
-    NetworkMetrics,
-    ProcessInfo,
     SystemStatus,
 )
 
@@ -13,8 +11,6 @@ __all__ = [
     "CPUMetrics",
     "MemoryMetrics",
     "DiskMetrics",
-    "NetworkMetrics",
-    "ProcessInfo",
     "Alert",
     "SystemStatus",
 ]

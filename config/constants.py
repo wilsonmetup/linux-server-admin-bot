@@ -64,13 +64,10 @@ COMMANDS = {
     "/cpu": "Detailed CPU information with chart",
     "/memory": "Detailed RAM memory information",
     "/disk": "Disk usage information",
-    "/top": "Top processes by CPU usage",
     "/alerts": "View alert configuration",
-    "/network": "Network information",
     "/temp": "CPU and system temperature",
     "/uptime": "Server uptime",
-    "/services": "Systemd services status",
-    "/docker": "Docker containers management",
+    "/docker": "Docker containers (read only)",
     "/author": "Bot author information",
 }
 
@@ -102,4 +99,3 @@ TIME_FORMAT = "%H:%M:%S"
 
 # Limits
 MAX_LOG_LINES = 100
-MAX_PROCESS_COUNT = 10

@@ -46,21 +46,6 @@ def test_get_disk_metrics(system_monitor):
     assert metrics.mount_point == "/"
 
 
-def test_get_top_processes(system_monitor):
-    """Test top processes retrieval."""
-    processes = system_monitor.get_top_processes(limit=5)
-    
-    assert processes is not None
-    assert len(processes) <= 5
-    assert len(processes) > 0
-    
-    # Check first process has required fields
-    proc = processes[0]
-    assert proc.pid > 0
-    assert proc.name is not None
-    assert proc.cpu_percent >= 0
-
-
 def test_get_system_status(system_monitor):
     """Test system status retrieval."""
     status = system_monitor.get_system_status()

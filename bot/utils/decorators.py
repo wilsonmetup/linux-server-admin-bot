@@ -4,7 +4,6 @@ Decorators for bot handlers.
 import functools
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta
 from typing import Callable, Dict, Optional
 
 from telegram import Update
@@ -17,6 +16,29 @@ logger = get_logger(__name__)
 
 # Rate limiting storage
 _rate_limit_storage: Dict[int, list] = defaultdict(list)
+
+
+def is_authorized(update: Update) -> bool:
+    """Only listed users, only in a private chat: in a group anyone could read the answers."""
+    user, chat = update.effective_user, update.effective_chat
+    if user and chat and chat.type == "private" and user.id in settings.allowed_user_ids:
+        return True
+    logger.warning(
+        f"Ignored update from user {user.id if user else None} in {chat.type if chat else 'unknown'} chat"
+    )
+    return False
+
+
+def rate_limit_wait(user_id: int, calls: int, period: int) -> int:
+    """Count one call for the user; return 0 if allowed, otherwise the seconds to wait."""
+    now = time.time()
+    recent = [t for t in _rate_limit_storage[user_id] if now - t < period]
+    _rate_limit_storage[user_id] = recent
+    if len(recent) >= calls:
+        logger.warning(f"Rate limit exceeded for user {user_id}")
+        return max(1, int(period - (now - recent[0])))
+    recent.append(now)
+    return 0
 
 
 def authorized_only(func: Callable) -> Callable:
@@ -43,23 +65,10 @@ def authorized_only(func: Callable) -> Callable:
             update = args[0]
             context = args[1] if len(args) > 1 else kwargs.get('context')
         
+        if not is_authorized(update):
+            return None
+
         user = update.effective_user
-        if not user:
-            logger.warning("Received update without user information")
-            return None
-
-        allowed_ids = settings.allowed_user_ids
-
-        if user.id not in allowed_ids:
-            logger.warning(
-                f"Unauthorized access attempt by user {user.id} ({user.username or user.first_name})"
-            )
-            await update.message.reply_text(
-                f"🔒 Access denied. You are not authorized to use this bot.\n"
-                f"Your user ID: {user.id}"
-            )
-            return None
-
         logger.info(f"Authorized user {user.id} ({user.username or user.first_name}) executing {func.__name__}")
         return await func(*args, **kwargs)
 
@@ -92,26 +101,12 @@ def rate_limited(calls: int = 10, period: int = 60) -> Callable:
             if not user:
                 return None
 
-            user_id = user.id
-            now = time.time()
-
-            # Clean old entries
-            _rate_limit_storage[user_id] = [
-                timestamp for timestamp in _rate_limit_storage[user_id] if now - timestamp < period
-            ]
-
-            # Check rate limit
-            if len(_rate_limit_storage[user_id]) >= calls:
-                oldest = _rate_limit_storage[user_id][0]
-                wait_time = int(period - (now - oldest))
-                logger.warning(f"Rate limit exceeded for user {user_id}")
+            wait_time = rate_limit_wait(user.id, calls, period)
+            if wait_time:
                 await update.message.reply_text(
                     f"⚠️ Rate limit exceeded. Please wait {wait_time} seconds before trying again."
                 )
                 return None
-
-            # Add current timestamp
-            _rate_limit_storage[user_id].append(now)
 
             return await func(*args, **kwargs)
 

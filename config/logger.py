@@ -3,14 +3,13 @@ Logging configuration for the application.
 """
 import logging
 import sys
-from pathlib import Path
 from typing import Optional
 
 from config.settings import settings
 
 
 class ColoredFormatter(logging.Formatter):
-    """Colored log formatter for console output."""
+    """Colored log formatter that hides the bot token, tracebacks included."""
 
     COLORS = {
         "DEBUG": "\033[36m",  # Cyan
@@ -25,23 +24,17 @@ class ColoredFormatter(logging.Formatter):
         """Format log record with colors."""
         log_color = self.COLORS.get(record.levelname, self.RESET)
         record.levelname = f"{log_color}{record.levelname}{self.RESET}"
-        return super().format(record)
+        return super().format(record).replace(settings.telegram_bot_token, "<token>")
 
 
-def setup_logging(log_level: Optional[str] = None, log_file: Optional[str] = None) -> None:
+def setup_logging(log_level: Optional[str] = None) -> None:
     """
     Configure application logging.
 
     Args:
         log_level: Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
-        log_file: Path to log file
     """
     level = log_level or settings.log_level
-    file_path = log_file or settings.log_file
-
-    # Ensure log directory exists
-    log_dir = Path(file_path).parent
-    log_dir.mkdir(parents=True, exist_ok=True)
 
     # Configure root logger
     logger = logging.getLogger()
@@ -59,16 +52,6 @@ def setup_logging(log_level: Optional[str] = None, log_file: Optional[str] = Non
     )
     console_handler.setFormatter(console_formatter)
     logger.addHandler(console_handler)
-
-    # File handler
-    file_handler = logging.FileHandler(file_path, encoding="utf-8")
-    file_handler.setLevel(logging.DEBUG)
-    file_formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-    file_handler.setFormatter(file_formatter)
-    logger.addHandler(file_handler)
 
     # Suppress verbose loggers
     logging.getLogger("httpx").setLevel(logging.WARNING)

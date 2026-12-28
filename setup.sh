@@ -24,7 +24,7 @@ if ! command -v docker &> /dev/null; then
 fi
 
 # Check if Docker Compose is installed
-if ! command -v docker-compose &> /dev/null; then
+if ! docker compose version &> /dev/null; then
     echo -e "${RED}Error: Docker Compose is not installed${NC}"
     echo "Please install Docker Compose first: https://docs.docker.com/compose/install/"
     exit 1
@@ -46,6 +46,7 @@ if [ ! -f .env ]; then
     echo -e "${YELLOW}Opening .env file in nano...${NC}"
     echo "Press Ctrl+X to save and exit"
     sleep 2
+    chmod 600 .env
     nano .env
 else
     echo -e "${GREEN}✓ .env file already exists${NC}"
@@ -60,6 +61,11 @@ if grep -q "your_bot_token_here" .env; then
     exit 1
 fi
 
+if grep -q "^TELEGRAM_ALLOWED_USER_IDS=.*123456789" .env; then
+    echo -e "${RED}Error: Please set your own TELEGRAM_ALLOWED_USER_IDS in .env file${NC}"
+    exit 1
+fi
+
 echo -e "${GREEN}✓ Configuration looks good${NC}"
 echo ""
 
@@ -70,26 +76,34 @@ echo ""
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     echo ""
     echo "Building Docker image..."
-    docker-compose build
-    
+    docker compose build
+
+    # The socket group differs on every host (on macOS it is 0): read it as a container sees it
+    if ! grep -q "^DOCKER_GID=[0-9]" .env; then
+        SOCKET_GID=$(docker run --rm -v /var/run/docker.sock:/s:ro linux-server-admin-bot:v0.1.0 stat -c %g /s)
+        sed -i.bak "/^DOCKER_GID=/d" .env && rm .env.bak
+        echo "DOCKER_GID=$SOCKET_GID" >> .env
+        echo "Docker socket group: $SOCKET_GID"
+    fi
+
     echo ""
     echo "Starting bot..."
-    docker-compose up -d
+    docker compose up -d
     
     echo ""
     echo -e "${GREEN}✓ Bot is running!${NC}"
     echo ""
     echo "Useful commands:"
-    echo "  docker-compose logs -f          # View logs"
-    echo "  docker-compose restart          # Restart bot"
-    echo "  docker-compose stop             # Stop bot"
-    echo "  docker-compose down             # Stop and remove containers"
+    echo "  docker compose logs -f          # View logs"
+    echo "  docker compose restart          # Restart bot"
+    echo "  docker compose stop             # Stop bot"
+    echo "  docker compose down             # Stop and remove containers"
     echo ""
     echo "View logs now? (y/n)"
     read -p "" -n 1 -r
     echo ""
     if [[ $REPLY =~ ^[Yy]$ ]]; then
-        docker-compose logs -f
+        docker compose logs -f
     fi
 fi
 

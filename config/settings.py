@@ -1,7 +1,6 @@
 """
 Configuration settings using Pydantic for validation and type safety.
 """
-from pathlib import Path
 from typing import List
 
 from pydantic import Field, field_validator
@@ -44,17 +43,16 @@ class Settings(BaseSettings):
     )
 
     # Rate Limiting
-    rate_limit_calls: int = Field(default=10, ge=1, description="Max calls per period")
+    rate_limit_calls: int = Field(default=30, ge=1, description="Max calls per period")
     rate_limit_period: int = Field(default=60, ge=1, description="Rate limit period in seconds")
 
     # Logging
     log_level: str = Field(default="INFO", description="Logging level")
-    log_file: str = Field(default="logs/bot.log", description="Log file path")
 
-    # System Monitoring Paths
-    host_proc_path: str = Field(default="/host/proc", description="Host /proc mount path")
-    host_sys_path: str = Field(default="/host/sys", description="Host /sys mount path")
-    host_logs_path: str = Field(default="/host/logs", description="Host /var/log mount path")
+    # Healthcheck
+    heartbeat_file: str = Field(
+        default="/tmp/heartbeat", description="Touched each time Telegram answers"
+    )
 
     # Charts Configuration
     chart_dpi: int = Field(default=100, ge=50, le=300, description="Chart DPI")
@@ -82,12 +80,6 @@ class Settings(BaseSettings):
     def chart_figsize(self) -> tuple[int, int]:
         """Get chart figure size as tuple."""
         return (self.chart_figsize_width, self.chart_figsize_height)
-
-    def ensure_directories(self) -> None:
-        """Ensure required directories exist."""
-        log_dir = Path(self.log_file).parent
-        log_dir.mkdir(parents=True, exist_ok=True)
-
 
 # Global settings instance
 settings = Settings()

@@ -2,7 +2,7 @@
 Chart generation utilities using matplotlib.
 """
 import io
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -137,38 +137,6 @@ class ChartGenerator:
         # Add value labels on bars
         for i, v in enumerate(values):
             ax2.text(i, v, f"{v:.1f}GB", ha="center", va="bottom")
-        
-        plt.tight_layout()
-        return self._fig_to_bytes(fig)
-
-    def generate_process_chart(
-        self,
-        processes: List[Dict[str, any]],
-        top_n: int = 10,
-    ) -> io.BytesIO:
-        """
-        Generate top processes chart.
-
-        Args:
-            processes: List of process dicts with 'name' and 'cpu_percent'
-            top_n: Number of top processes to show
-
-        Returns:
-            BytesIO buffer containing PNG image
-        """
-        processes = processes[:top_n]
-        
-        fig, ax = plt.subplots(figsize=self.figsize, dpi=self.dpi)
-        
-        names = [p["name"][:20] for p in processes]  # Truncate long names
-        cpu_values = [p["cpu_percent"] for p in processes]
-        
-        colors = [CHART_COLORS["danger"] if v > 50 else CHART_COLORS["warning"] if v > 25 else CHART_COLORS["cpu"] for v in cpu_values]
-        
-        ax.barh(names, cpu_values, color=colors)
-        ax.set_xlabel("CPU Usage (%)")
-        ax.set_title(f"Top {len(processes)} Processes by CPU")
-        ax.invert_yaxis()
         
         plt.tight_layout()
         return self._fig_to_bytes(fig)
