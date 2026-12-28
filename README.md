@@ -16,13 +16,11 @@ Telegram bot for monitoring Ubuntu servers. Monitor system resources and receive
 - **CPU**: Real-time usage, per-core breakdown, frequency, load average
 - **Memory**: RAM and swap usage with detailed breakdown
 - **Disk**: Root partition space usage
-- **Network**: Interface statistics, traffic monitoring
-- **Processes**: Top CPU-consuming processes
 
-### 🐳 Docker Management
+### 🐳 Docker (read only)
 - Paginated container list (10 per page)
 - Container detail view with CPU, memory, IP, ports
-- **Start, Stop, Restart** containers directly from Telegram
+- No actions: the bot cannot start, stop or restart anything
 - Container status with health indicators
 - Graceful detection when Docker is not available
 
@@ -31,7 +29,6 @@ Telegram bot for monitoring Ubuntu servers. Monitor system resources and receive
 - CPU usage per core
 - Memory distribution pie charts
 - Disk usage visualization
-- Process resource graphs
 
 ### 🔔 Automated Alerts
 - Configurable thresholds for CPU, RAM, and disk
@@ -40,10 +37,12 @@ Telegram bot for monitoring Ubuntu servers. Monitor system resources and receive
 - Alert severity levels (info, warning, critical)
 
 ### 🔒 Security
-- User whitelist authentication
-- Rate limiting per user
-- Comprehensive logging
-- Host PID namespace with restricted capabilities (read-only process access)
+- Only the listed users, only in private chats; everyone else gets no answer
+- Rate limiting per user, buttons included
+- Docker is reached through a socket proxy that allows four GET calls and nothing else
+- `docker inspect` is not allowed, because it returns the environment variables of the containers
+- No host network, no host PID namespace, read-only filesystem, no capabilities
+- The bot token is masked in the logs
 
 ## 🚀 Quick Start
 
@@ -77,24 +76,19 @@ MEMORY_ALERT_THRESHOLD=80
 DISK_ALERT_THRESHOLD=90
 ```
 
-3. **Create logs directory with correct permissions**
+3. **Build and run**
 ```bash
-mkdir -p logs
-sudo chown -R 1000:1000 logs
-sudo chmod -R 775 logs
+./setup.sh
+```
+`setup.sh` also writes `DOCKER_GID` (the group that owns the Docker socket) in `.env`. To do it by hand:
+`stat -c %g /var/run/docker.sock` on Linux, `0` on macOS; then `docker compose up -d --build`.
+
+4. **Check logs**
+```bash
+docker compose logs -f
 ```
 
-4. **Build and run with Docker Compose**
-```bash
-docker-compose up -d
-```
-
-5. **Check logs**
-```bash
-docker-compose logs -f
-```
-
-6. **Start chatting with your bot on Telegram!**
+5. **Start chatting with your bot on Telegram!**
 
 ## 📖 Usage
 
@@ -103,7 +97,7 @@ docker-compose logs -f
 The bot features a **beautiful interactive menu** with inline keyboard buttons for easy navigation:
 
 - **Main Menu**: Access all features with a single tap
-- **System Monitoring**: CPU, Memory, Disk, Network, Processes
+- **System Monitoring**: CPU, Memory, Disk
 - **Quick Navigation**: Back buttons and menu shortcuts
 
 Just type `/start` to see the interactive menu!
@@ -119,14 +113,11 @@ Just type `/start` to see the interactive menu!
 - `/cpu` - Detailed CPU information with chart
 - `/memory` - Memory usage with visualization
 - `/disk` - Disk space usage
-- `/top` - Top processes by CPU usage
-- `/network` - Network interface statistics
 - `/temp` - System temperature sensors
-- `/uptime` - System uptime and logged users
-- `/services` - Systemd services status
+- `/uptime` - System uptime
 
 #### Docker
-- `/docker` - Docker container management menu
+- `/docker` - Docker containers (read only)
 
 #### Alerts
 - `/alerts` - View alert configuration and active alerts
@@ -190,22 +181,16 @@ linux-server-admin-bot/
 | `DISK_ALERT_THRESHOLD` | Disk usage alert threshold (%) | ❌ No | 90 |
 | `ALERT_CHECK_INTERVAL` | Alert check interval (seconds) | ❌ No | 300 |
 | `ALERT_COOLDOWN` | Alert cooldown period (seconds) | ❌ No | 600 |
-| `RATE_LIMIT_CALLS` | Max calls per period | ❌ No | 10 |
+| `RATE_LIMIT_CALLS` | Max calls per period, buttons included | ❌ No | 30 |
 | `RATE_LIMIT_PERIOD` | Rate limit period (seconds) | ❌ No | 60 |
+| `DOCKER_GID` | Group that owns the Docker socket | ❌ No | 0 |
+| `TZ` | Time zone of dates | ❌ No | Europe/Rome |
 | `LOG_LEVEL` | Logging level | ❌ No | INFO |
 
-### Docker Volumes
+### Docker Access
 
-The bot requires access to host system resources:
-
-```yaml
-volumes:
-  - /proc:/host/proc:ro                      # System metrics
-  - /sys:/host/sys:ro                         # System information
-  - /var/run/docker.sock:/var/run/docker.sock:ro  # Docker management (optional)
-```
-
-> **Note**: The Docker socket mount is optional. If not mounted, the Docker menu will show that Docker is not available.
+The bot has no volumes. Only `docker-proxy` mounts the Docker socket, on an internal network that nothing else uses.
+CPU, memory and uptime are those of the host; on macOS, those of the Docker Desktop virtual machine.
 
 ## 🎨 Bot Avatar
 
@@ -238,7 +223,7 @@ venv\Scripts\activate  # Windows
 
 2. **Install dependencies**
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 3. **Run locally**
@@ -275,7 +260,7 @@ mypy bot/ config/
 ## 🐛 Troubleshooting
 
 ### Bot doesn't respond
-- Check logs: `docker-compose logs -f`
+- Check logs: `docker compose logs -f`
 - Verify bot token is correct
 - Ensure your user ID is in `TELEGRAM_ALLOWED_USER_IDS`
 

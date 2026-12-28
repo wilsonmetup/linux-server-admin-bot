@@ -58,7 +58,7 @@ class BasicHandlers:
         
         # Group commands by category
         basic_cmds = ["/start", "/help", "/status"]
-        system_cmds = ["/cpu", "/memory", "/disk", "/top", "/network", "/temp", "/uptime", "/services"]
+        system_cmds = ["/cpu", "/memory", "/disk", "/temp", "/uptime", "/docker"]
         alert_cmds = ["/alerts"]
         info_cmds = ["/author"]
         

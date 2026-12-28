@@ -3,7 +3,9 @@ from bot.utils.charts import ChartGenerator, chart_generator
 from bot.utils.decorators import (
     authorized_only,
     error_handler,
+    is_authorized,
     log_execution,
+    rate_limit_wait,
     rate_limited,
     standard_handler,
     typing_action,
@@ -17,7 +19,6 @@ from bot.utils.formatters import (
     format_duration,
     format_memory_metrics,
     format_system_status,
-    format_top_processes,
 )
 from bot.utils.keyboards import (
     get_back_to_main_keyboard,
@@ -32,6 +33,8 @@ __all__ = [
     # Decorators
     "authorized_only",
     "rate_limited",
+    "is_authorized",
+    "rate_limit_wait",
     "log_execution",
     "error_handler",
     "typing_action",
@@ -45,7 +48,6 @@ __all__ = [
     "format_memory_metrics",
     "format_disk_metrics",
     "format_all_disk_metrics",
-    "format_top_processes",
     # Charts
     "ChartGenerator",
     "chart_generator",

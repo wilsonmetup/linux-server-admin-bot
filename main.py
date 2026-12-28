@@ -15,26 +15,6 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 """
-# =============================================================================
-# CRITICAL: Environment setup MUST happen before ANY other imports
-# =============================================================================
-import os
-
-# Configure psutil to use host's /proc and /sys
-_host_proc = os.environ.get("HOST_PROC_PATH", "/host/proc")
-_host_sys = os.environ.get("HOST_SYS_PATH", "/host/sys")
-
-if os.path.exists(_host_proc):
-    os.environ["PSUTIL_PROCFS_PATH"] = _host_proc
-    print(f"[ENV] Set PSUTIL_PROCFS_PATH={_host_proc}")
-
-if os.path.exists(_host_sys):
-    os.environ["PSUTIL_SYSFS_PATH"] = _host_sys
-    print(f"[ENV] Set PSUTIL_SYSFS_PATH={_host_sys}")
-
-# =============================================================================
-# Now safe to import everything else
-# =============================================================================
 import asyncio
 import signal
 import sys
@@ -75,10 +55,7 @@ class BotApplication:
         logger.info("Initializing bot application...")
 
         # Initialize services
-        self.system_monitor = SystemMonitor(
-            proc_path=settings.host_proc_path,
-            sys_path=settings.host_sys_path,
-        )
+        self.system_monitor = SystemMonitor()
 
         self.alert_manager = AlertManager(
             cpu_threshold=settings.cpu_alert_threshold,
@@ -137,11 +114,8 @@ class BotApplication:
         self.app.add_handler(CommandHandler("cpu", self.system_handlers.cpu_command))
         self.app.add_handler(CommandHandler("memory", self.system_handlers.memory_command))
         self.app.add_handler(CommandHandler("disk", self.system_handlers.disk_command))
-        self.app.add_handler(CommandHandler("top", self.system_handlers.top_command))
-        self.app.add_handler(CommandHandler("network", self.system_handlers.network_command))
         self.app.add_handler(CommandHandler("temp", self.system_handlers.temp_command))
         self.app.add_handler(CommandHandler("uptime", self.system_handlers.uptime_command))
-        self.app.add_handler(CommandHandler("services", self.system_handlers.services_command))
 
         # Docker commands
         self.app.add_handler(CommandHandler("docker", self.docker_handlers.docker_command))
@@ -182,11 +156,8 @@ class BotApplication:
             BotCommand("cpu", "🖥️ CPU information"),
             BotCommand("memory", "💾 Memory usage"),
             BotCommand("disk", "💿 Disk usage"),
-            BotCommand("network", "🌐 Network stats"),
-            BotCommand("top", "📈 Top processes"),
             BotCommand("temp", "🌡️ System temperature"),
             BotCommand("uptime", "🕐 System uptime"),
-            BotCommand("services", "🔧 Services status"),
             BotCommand("docker", "🐳 Docker containers"),
             BotCommand("alerts", "🔔 Alert configuration"),
             BotCommand("author", "👨‍💻 Bot author"),
@@ -240,9 +211,6 @@ async def main() -> None:
     """Main entry point."""
     # Setup logging
     setup_logging()
-
-    # Ensure required directories exist
-    settings.ensure_directories()
 
     logger.info("=" * 60)
     logger.info("Linux Server Admin Bot starting...")

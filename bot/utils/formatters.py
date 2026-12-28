@@ -2,13 +2,12 @@
 Text formatting utilities for Telegram messages.
 """
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional
 
 from bot.models import (
     CPUMetrics,
     DiskMetrics,
     MemoryMetrics,
-    ProcessInfo,
     SystemStatus,
 )
 from config.constants import EMOJI
@@ -239,30 +238,6 @@ def format_all_disk_metrics(disks: list) -> str:
         message += f"{escape_markdown(bar)} {escape_markdown(f'{disk.percent:.1f}%')} {status_indicator}\n"
         message += f"Used: {escape_markdown(used_str)} / {escape_markdown(total_str)}\n"
         message += f"Free: {escape_markdown(free_str)}\n\n"
-    
-    return message
-
-
-def format_top_processes(processes: List[ProcessInfo]) -> str:
-    """
-    Format top processes for Telegram message.
-
-    Args:
-        processes: List of process information
-
-    Returns:
-        Formatted message in MarkdownV2
-    """
-    message = f"🔄 *TOP PROCESSES*\n\n"
-    
-    for i, proc in enumerate(processes, 1):
-        cpu_indicator = _get_status_indicator(proc.cpu_percent)
-        message += (
-            f"*{i}\\. {escape_markdown(proc.name[:25])}*\n"
-            f"   {cpu_indicator} CPU: {escape_markdown(f'{proc.cpu_percent:.1f}%')} │ "
-            f"MEM: {escape_markdown(f'{proc.memory_mb:.0f}MB')} │ "
-            f"PID: {escape_markdown(str(proc.pid))}\n"
-        )
     
     return message
 

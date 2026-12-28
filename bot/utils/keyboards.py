@@ -22,15 +22,12 @@ def get_main_menu_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(f"{EMOJI['disk']} Disk", callback_data="cmd_disk"),
-            InlineKeyboardButton(f"{EMOJI['network']} Network", callback_data="cmd_network"),
         ],
         [
-            InlineKeyboardButton(f"{EMOJI['process']} Processes", callback_data="cmd_top"),
             InlineKeyboardButton(f"{EMOJI['temp']} Temperature", callback_data="cmd_temp"),
         ],
         [
             InlineKeyboardButton(f"{EMOJI['clock']} Uptime", callback_data="cmd_uptime"),
-            InlineKeyboardButton(f"{EMOJI['services']} Services", callback_data="cmd_services"),
         ],
         [
             InlineKeyboardButton(f"{EMOJI['docker']} Docker", callback_data="cmd_docker"),
@@ -115,11 +112,9 @@ def get_container_list_keyboard(
     row = []
     for container in containers:
         emoji = get_status_emoji(container.status)
-        # Truncate name if too long
-        name = container.name[:20] + "..." if len(container.name) > 20 else container.name
         row.append(
             InlineKeyboardButton(
-                f"{emoji} {name}",
+                f"{emoji} {container.name}",
                 callback_data=f"docker_detail|{container.short_id}"
             )
         )
@@ -159,26 +154,9 @@ def get_container_list_keyboard(
     return InlineKeyboardMarkup(keyboard)
 
 
-def get_container_detail_keyboard(container_id: str, status: str = "running") -> InlineKeyboardMarkup:
-    """Get keyboard for container detail view with actions."""
+def get_container_detail_keyboard(container_id: str) -> InlineKeyboardMarkup:
+    """Get keyboard for container detail view."""
     keyboard = []
-    
-    # Action buttons based on container status
-    action_row = []
-    if status == "running":
-        action_row.append(
-            InlineKeyboardButton("⏹️ Stop", callback_data=f"docker_stop|{container_id}")
-        )
-        action_row.append(
-            InlineKeyboardButton("🔄 Restart", callback_data=f"docker_restart|{container_id}")
-        )
-    else:
-        action_row.append(
-            InlineKeyboardButton("▶️ Start", callback_data=f"docker_start|{container_id}")
-        )
-    
-    if action_row:
-        keyboard.append(action_row)
     
     # Refresh button
     keyboard.append([

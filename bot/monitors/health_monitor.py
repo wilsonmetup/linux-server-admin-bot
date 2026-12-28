@@ -1,7 +1,7 @@
 """
 Background monitoring and alert scheduler.
 """
-import asyncio
+from pathlib import Path
 from typing import Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -59,6 +59,14 @@ class HealthMonitor:
         """
         self._alert_chat_ids.discard(chat_id)
         logger.info(f"Unregistered alert chat: {chat_id}")
+
+    async def beat(self) -> None:
+        """Touch the heartbeat file if Telegram answers: the container healthcheck reads its age."""
+        try:
+            await self.bot_app.bot.get_me()
+            Path(settings.heartbeat_file).touch()
+        except Exception as e:
+            logger.warning(f"Telegram did not answer the heartbeat: {type(e).__name__}")
 
     async def check_system_health(self) -> None:
         """Check system health and trigger alerts if needed."""
@@ -148,6 +156,13 @@ class HealthMonitor:
             trigger=IntervalTrigger(seconds=settings.alert_check_interval),
             id="health_check",
             name="System Health Check",
+            replace_existing=True,
+        )
+        self.scheduler.add_job(
+            self.beat,
+            trigger=IntervalTrigger(seconds=30),
+            id="heartbeat",
+            name="Telegram Heartbeat",
             replace_existing=True,
         )
 

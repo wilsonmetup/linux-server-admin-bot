@@ -1,8 +1,11 @@
 """
-Docker management service.
-Provides container listing and Docker availability detection.
+Read-only view of Docker.
+Uses only calls the socket proxy allows: /containers/<id>/json is never read, it exposes the env secrets.
 """
+import re
+from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from typing import List, Optional
 
 from config import get_logger
@@ -12,12 +15,10 @@ logger = get_logger(__name__)
 # Try to import docker, handle if not installed
 try:
     import docker
-    from docker.errors import DockerException
     DOCKER_SDK_AVAILABLE = True
 except ImportError:
     DOCKER_SDK_AVAILABLE = False
     docker = None
-    DockerException = Exception
 
 
 @dataclass
@@ -33,155 +34,107 @@ class ContainerInfo:
 
 
 @dataclass
-class ContainerDetail:
-    """Detailed container information."""
-    id: str
-    short_id: str
-    name: str
-    image: str
-    status: str
-    health: Optional[str] = None
-    ports: Optional[str] = None
+class ContainerDetail(ContainerInfo):
+    """Container information with live resource usage."""
+    uptime: Optional[str] = None
     created: Optional[str] = None
-    started: Optional[str] = None
     ip_address: Optional[str] = None
     cpu_percent: Optional[float] = None
     memory_mb: Optional[float] = None
     memory_limit_mb: Optional[float] = None
     memory_percent: Optional[float] = None
-    restart_count: int = 0
-    command: Optional[str] = None
-    environment: Optional[List[str]] = None
 
 
 class DockerManager:
-    """Manager for Docker operations."""
+    """Reads container state from Docker."""
 
     def __init__(self) -> None:
         """Initialize DockerManager."""
         self._client = None
-        self._available: Optional[bool] = None
         self._error_message: Optional[str] = None
 
     def is_available(self) -> bool:
-        """
-        Check if Docker is available on the system.
-        
-        Returns:
-            True if Docker is available and accessible
-        """
-        if self._available is not None:
-            return self._available
-        
+        """Check if Docker answers now."""
         if not DOCKER_SDK_AVAILABLE:
-            self._available = False
             self._error_message = "Docker SDK not installed"
-            logger.warning("Docker SDK (docker-py) is not installed")
             return False
-        
+
         try:
-            self._client = docker.from_env()
-            # Test connection by pinging
+            if self._client is None:
+                self._client = docker.from_env(timeout=10)
             self._client.ping()
-            self._available = True
-            logger.info("Docker is available and connected")
+            self._error_message = None
             return True
-        except DockerException as e:
-            self._available = False
+        except Exception as e:
             self._error_message = str(e)
             logger.warning(f"Docker is not available: {e}")
-            return False
-        except Exception as e:
-            self._available = False
-            self._error_message = str(e)
-            logger.warning(f"Error connecting to Docker: {e}")
             return False
 
     def get_error_message(self) -> Optional[str]:
         """Get the error message if Docker is not available."""
         return self._error_message
 
-    def get_client(self):
-        """Get Docker client (creates if needed)."""
-        if self._client is None and self.is_available():
-            pass  # is_available() already creates the client
-        return self._client
+    def _raw_containers(self) -> List[dict]:
+        return self._client.api.containers(all=True)
 
-    def list_containers(self, all_containers: bool = True) -> List[ContainerInfo]:
-        """
-        List Docker containers.
-        
-        Args:
-            all_containers: Include stopped containers if True
-            
-        Returns:
-            List of ContainerInfo objects
-        """
+    def list_containers(self) -> List[ContainerInfo]:
+        """List all containers, running first, named after their compose service when that is unique."""
         if not self.is_available():
             return []
-        
+
         try:
-            containers = self._client.containers.list(all=all_containers)
-            result = []
-            
-            for container in containers:
-                # Get health status if available
-                health = None
-                if hasattr(container, 'health') and container.health:
-                    health = container.health
-                elif 'Health' in container.attrs.get('State', {}):
-                    health = container.attrs['State']['Health'].get('Status')
-                
-                # Get port mappings
-                ports = self._format_ports(container.ports)
-                
-                # Get image name
-                image_tags = container.image.tags
-                image = image_tags[0] if image_tags else container.image.short_id
-                
-                result.append(ContainerInfo(
-                    id=container.id,
-                    short_id=container.short_id,
-                    name=container.name,
-                    image=image,
-                    status=container.status,
-                    health=health,
-                    ports=ports,
-                ))
-            
-            # Sort: running first, then by name
-            status_order = {
-                'running': 0,
-                'restarting': 1,
-                'paused': 2,
-                'created': 3,
-                'exited': 4,
-                'dead': 5,
-            }
-            result.sort(key=lambda c: (status_order.get(c.status, 6), c.name.lower()))
-            
-            return result
-            
+            raw = self._raw_containers()
         except Exception as e:
             logger.error(f"Error listing containers: {e}")
             return []
 
-    def _format_ports(self, ports: dict) -> Optional[str]:
-        """Format port mappings to readable string."""
-        if not ports:
-            return None
-        
-        port_list = []
-        for container_port, host_bindings in ports.items():
-            if host_bindings:
-                for binding in host_bindings:
-                    host_port = binding.get('HostPort', '')
-                    if host_port:
-                        port_list.append(f"{host_port}→{container_port}")
-            else:
-                port_list.append(container_port)
-        
-        return ", ".join(port_list[:3]) if port_list else None  # Limit to 3 ports
+        services = Counter(self._service(c) for c in raw)
+        result = []
+        for c in raw:
+            fields = self._base_fields(c)
+            service = self._service(c)
+            if service and services[service] == 1:
+                fields["name"] = service
+            result.append(ContainerInfo(**fields))
+
+        status_order = {
+            'running': 0,
+            'restarting': 1,
+            'paused': 2,
+            'created': 3,
+            'exited': 4,
+            'dead': 5,
+        }
+        result.sort(key=lambda c: (status_order.get(c.status, 6), c.name.lower()))
+        return result
+
+    @staticmethod
+    def _service(raw: dict) -> Optional[str]:
+        return (raw.get("Labels") or {}).get("com.docker.compose.service")
+
+    def _base_fields(self, raw: dict) -> dict:
+        health = re.search(r"\((?:health: )?(healthy|unhealthy|starting)\)", raw.get("Status", ""))
+        return {
+            "id": raw["Id"],
+            "short_id": raw["Id"][:12],
+            "name": raw["Names"][0].lstrip("/") if raw.get("Names") else raw["Id"][:12],
+            "image": raw.get("Image", ""),
+            "status": raw.get("State", ""),
+            "health": health.group(1) if health else None,
+            "ports": self._format_ports(raw.get("Ports") or []),
+        }
+
+    @staticmethod
+    def _format_ports(ports: List[dict]) -> Optional[str]:
+        """Format port mappings to readable string (at most 3, IPv4 and IPv6 merged)."""
+        labels = []
+        for port in ports:
+            label = f"{port['PrivatePort']}/{port['Type']}"
+            if port.get("PublicPort"):
+                label = f"{port['PublicPort']}→{label}"
+            if label not in labels:
+                labels.append(label)
+        return ", ".join(labels[:3]) or None
 
     def get_container_count(self) -> dict:
         """
@@ -190,7 +143,7 @@ class DockerManager:
         Returns:
             Dictionary with total, running, stopped counts
         """
-        containers = self.list_containers(all_containers=True)
+        containers = self.list_containers()
         
         running = sum(1 for c in containers if c.status == 'running')
         stopped = sum(1 for c in containers if c.status in ['exited', 'dead'])
@@ -216,116 +169,46 @@ class DockerManager:
         return status_emojis.get(status, '❓')
 
     def get_container_by_id(self, container_id: str) -> Optional[ContainerDetail]:
-        """
-        Get detailed information about a specific container.
-        
-        Args:
-            container_id: Container ID (short or full)
-            
-        Returns:
-            ContainerDetail object or None if not found
-        """
-        if not self.is_available():
+        """Get a container with its resource usage, None if the ID (12+ characters) is unknown."""
+        if len(container_id) < 12 or not self.is_available():
             return None
-        
+
         try:
-            container = self._client.containers.get(container_id)
-            attrs = container.attrs
-            config = attrs.get('Config', {})
-            state = attrs.get('State', {})
-            host_config = attrs.get('HostConfig', {})
-            network_settings = attrs.get('NetworkSettings', {})
-            
-            # Get health status
-            health = None
-            if 'Health' in state:
-                health = state['Health'].get('Status')
-            
-            # Get port mappings
-            ports = self._format_ports(container.ports)
-            
-            # Get image name
-            image_tags = container.image.tags
-            image = image_tags[0] if image_tags else container.image.short_id
-            
-            # Get IP address
-            ip_address = None
-            networks = network_settings.get('Networks', {})
-            for net_name, net_info in networks.items():
-                if net_info.get('IPAddress'):
-                    ip_address = net_info['IPAddress']
-                    break
-            
-            # Get timestamps
-            created = attrs.get('Created', '')[:19].replace('T', ' ') if attrs.get('Created') else None
-            started = state.get('StartedAt', '')[:19].replace('T', ' ') if state.get('StartedAt') else None
-            
-            # Get restart count
-            restart_count = attrs.get('RestartCount', 0)
-            
-            # Get command
-            cmd = config.get('Cmd')
-            command = ' '.join(cmd) if cmd else None
-            
-            # Get CPU and memory stats if running
-            cpu_percent = None
-            memory_mb = None
-            memory_limit_mb = None
-            memory_percent = None
-            
-            if container.status == 'running':
-                try:
-                    stats = container.stats(stream=False)
-                    
-                    # CPU calculation
-                    cpu_stats = stats.get('cpu_stats', {})
-                    precpu_stats = stats.get('precpu_stats', {})
-                    
-                    cpu_delta = cpu_stats.get('cpu_usage', {}).get('total_usage', 0) - \
-                                precpu_stats.get('cpu_usage', {}).get('total_usage', 0)
-                    system_delta = cpu_stats.get('system_cpu_usage', 0) - \
-                                   precpu_stats.get('system_cpu_usage', 0)
-                    online_cpus = cpu_stats.get('online_cpus', 1)
-                    
-                    if system_delta > 0 and cpu_delta > 0:
-                        cpu_percent = round((cpu_delta / system_delta) * online_cpus * 100, 2)
-                    
-                    # Memory calculation
-                    memory_stats = stats.get('memory_stats', {})
-                    usage = memory_stats.get('usage', 0)
-                    limit = memory_stats.get('limit', 0)
-                    
-                    if usage > 0:
-                        memory_mb = round(usage / (1024 * 1024), 2)
-                    if limit > 0:
-                        memory_limit_mb = round(limit / (1024 * 1024), 2)
-                        if usage > 0:
-                            memory_percent = round((usage / limit) * 100, 2)
-                except Exception as e:
-                    logger.debug(f"Could not get stats for container {container.name}: {e}")
-            
-            return ContainerDetail(
-                id=container.id,
-                short_id=container.short_id,
-                name=container.name,
-                image=image,
-                status=container.status,
-                health=health,
-                ports=ports,
-                created=created,
-                started=started,
-                ip_address=ip_address,
-                cpu_percent=cpu_percent,
-                memory_mb=memory_mb,
-                memory_limit_mb=memory_limit_mb,
-                memory_percent=memory_percent,
-                restart_count=restart_count,
-                command=command,
+            raw = next((c for c in self._raw_containers() if c["Id"].startswith(container_id)), None)
+            if raw is None:
+                return None
+
+            networks = (raw.get("NetworkSettings") or {}).get("Networks") or {}
+            detail = ContainerDetail(
+                **self._base_fields(raw),
+                uptime=raw.get("Status"),
+                created=datetime.fromtimestamp(raw["Created"]).strftime("%Y-%m-%d %H:%M:%S"),
+                ip_address=next((n["IPAddress"] for n in networks.values() if n.get("IPAddress")), None),
             )
-            
         except Exception as e:
             logger.error(f"Error getting container {container_id}: {e}")
             return None
+
+        if detail.status == "running":
+            self._add_usage(detail)
+        return detail
+
+    def _add_usage(self, detail: ContainerDetail) -> None:
+        try:
+            stats = self._client.api.stats(detail.id, stream=False)
+            cpu, before = stats["cpu_stats"], stats["precpu_stats"]
+            cpu_delta = cpu["cpu_usage"]["total_usage"] - before["cpu_usage"]["total_usage"]
+            system_delta = cpu.get("system_cpu_usage", 0) - before.get("system_cpu_usage", 0)
+            if system_delta > 0:
+                detail.cpu_percent = round(cpu_delta / system_delta * cpu.get("online_cpus", 1) * 100, 2)
+
+            memory = stats["memory_stats"]
+            used = memory["usage"] - memory.get("stats", {}).get("inactive_file", 0)
+            detail.memory_mb = round(used / 1024**2, 2)
+            detail.memory_limit_mb = round(memory["limit"] / 1024**2, 2)
+            detail.memory_percent = round(used / memory["limit"] * 100, 2)
+        except Exception as e:
+            logger.warning(f"Could not get stats for container {detail.name}: {e}")
 
     def get_containers_page(self, page: int = 0, per_page: int = 10) -> tuple:
         """
@@ -338,7 +221,7 @@ class DockerManager:
         Returns:
             Tuple of (containers_list, total_count, total_pages)
         """
-        all_containers = self.list_containers(all_containers=True)
+        all_containers = self.list_containers()
         total = len(all_containers)
         total_pages = (total + per_page - 1) // per_page if total > 0 else 1
         
@@ -346,82 +229,3 @@ class DockerManager:
         end = start + per_page
         
         return all_containers[start:end], total, total_pages
-
-    def start_container(self, container_id: str) -> tuple[bool, str]:
-        """
-        Start a container.
-        
-        Args:
-            container_id: Container ID (short or full)
-            
-        Returns:
-            Tuple of (success, message)
-        """
-        if not self.is_available():
-            return False, "Docker is not available"
-        
-        try:
-            container = self._client.containers.get(container_id)
-            
-            if container.status == 'running':
-                return False, f"Container '{container.name}' is already running"
-            
-            container.start()
-            logger.info(f"Container {container.name} started successfully")
-            return True, f"Container '{container.name}' started successfully"
-            
-        except Exception as e:
-            logger.error(f"Error starting container {container_id}: {e}")
-            return False, f"Error starting container: {str(e)[:100]}"
-
-    def stop_container(self, container_id: str, timeout: int = 10) -> tuple[bool, str]:
-        """
-        Stop a container.
-        
-        Args:
-            container_id: Container ID (short or full)
-            timeout: Timeout in seconds before killing
-            
-        Returns:
-            Tuple of (success, message)
-        """
-        if not self.is_available():
-            return False, "Docker is not available"
-        
-        try:
-            container = self._client.containers.get(container_id)
-            
-            if container.status != 'running':
-                return False, f"Container '{container.name}' is not running"
-            
-            container.stop(timeout=timeout)
-            logger.info(f"Container {container.name} stopped successfully")
-            return True, f"Container '{container.name}' stopped successfully"
-            
-        except Exception as e:
-            logger.error(f"Error stopping container {container_id}: {e}")
-            return False, f"Error stopping container: {str(e)[:100]}"
-
-    def restart_container(self, container_id: str, timeout: int = 10) -> tuple[bool, str]:
-        """
-        Restart a container.
-        
-        Args:
-            container_id: Container ID (short or full)
-            timeout: Timeout in seconds before killing
-            
-        Returns:
-            Tuple of (success, message)
-        """
-        if not self.is_available():
-            return False, "Docker is not available"
-        
-        try:
-            container = self._client.containers.get(container_id)
-            container.restart(timeout=timeout)
-            logger.info(f"Container {container.name} restarted successfully")
-            return True, f"Container '{container.name}' restarted successfully"
-            
-        except Exception as e:
-            logger.error(f"Error restarting container {container_id}: {e}")
-            return False, f"Error restarting container: {str(e)[:100]}"
