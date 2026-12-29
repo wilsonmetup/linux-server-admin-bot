@@ -38,8 +38,8 @@ class Settings(BaseSettings):
     alert_check_interval: int = Field(
         default=300, ge=60, description="Alert check interval in seconds"
     )
-    alert_cooldown: int = Field(
-        default=600, ge=60, description="Alert cooldown period in seconds"
+    alert_confirm_checks: int = Field(
+        default=2, ge=1, description="Checks in a row needed to start or end an alert"
     )
 
     # Rate Limiting
@@ -54,10 +54,8 @@ class Settings(BaseSettings):
         default="/tmp/heartbeat", description="Touched each time Telegram answers"
     )
 
-    # Charts Configuration
-    chart_dpi: int = Field(default=100, ge=50, le=300, description="Chart DPI")
-    chart_figsize_width: int = Field(default=10, ge=5, le=20, description="Chart width")
-    chart_figsize_height: int = Field(default=6, ge=4, le=15, description="Chart height")
+    # Silence and killed processes counter: a volume, to survive a restart
+    data_dir: str = Field(default="/data", description="Folder of the bot state")
 
     @field_validator("telegram_allowed_user_ids")
     @classmethod
@@ -76,10 +74,6 @@ class Settings(BaseSettings):
         """Get list of allowed user IDs as integers."""
         return [int(uid.strip()) for uid in self.telegram_allowed_user_ids.split(",")]
 
-    @property
-    def chart_figsize(self) -> tuple[int, int]:
-        """Get chart figure size as tuple."""
-        return (self.chart_figsize_width, self.chart_figsize_height)
 
 # Global settings instance
 settings = Settings()

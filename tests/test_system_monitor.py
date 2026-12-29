@@ -56,3 +56,22 @@ def test_get_system_status(system_monitor):
     assert status.disk is not None
     assert status.uptime_seconds > 0
     assert status.boot_time is not None
+
+
+def test_cpu_average_covers_the_time_between_two_calls(system_monitor, monkeypatch):
+    from collections import namedtuple
+    times = namedtuple("times", "user system idle iowait guest guest_nice")
+    readings = iter([times(100, 0, 100, 0, 0, 0), times(130, 10, 150, 10, 20, 0)])
+    monkeypatch.setattr("bot.services.system_monitor.psutil.cpu_times", lambda: next(readings))
+
+    assert system_monitor.get_cpu_average() is None
+    # 100 s passed (guest time is already inside user): 60 idle or waiting for the disk, 40 busy
+    assert system_monitor.get_cpu_average() == 40.0
+
+
+def test_killed_processes_come_from_the_kernel_counter(system_monitor, tmp_path):
+    vmstat = tmp_path / "vmstat"
+    vmstat.write_text("nr_free_pages 5\noom_kill 826\noom_kill_x 1\n")
+
+    assert system_monitor.get_oom_kills(str(vmstat)) == 826
+    assert system_monitor.get_oom_kills(str(tmp_path / "missing")) is None

@@ -10,12 +10,13 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import healthcheck
-from bot.handlers import BasicHandlers, CallbackHandlers, DockerHandlers, SystemHandlers
+from bot.handlers import CallbackHandlers, CommandHandlers
 from bot.monitors import HealthMonitor
+from bot.screens import Screens
 from bot.utils import authorized_only, decorators
 from config import setup_logging, settings
 
-GENERIC_ERROR = "❌ Something went wrong. The details are in the bot log."
+GENERIC_ERROR = "❌ Qualcosa è andato storto. I dettagli sono nel log del bot."
 ALLOWED = settings.allowed_user_ids[0]
 STRANGER = ALLOWED + 1
 
@@ -60,7 +61,7 @@ async def test_everyone_else_gets_silence(user_id, chat):
     update = _update(user_id, chat, data="menu_main")
 
     assert await _command(update) == 0
-    await CallbackHandlers(None, None).handle_callback(update, None)
+    await CallbackHandlers(Screens(None, None, None, None)).handle_callback(update, None)
 
     update.message.reply_text.assert_not_awaited()
     update.callback_query.answer.assert_not_awaited()
@@ -68,7 +69,7 @@ async def test_everyone_else_gets_silence(user_id, chat):
 
 
 async def test_buttons_share_the_rate_limit():
-    handlers = CallbackHandlers(None, None)
+    handlers = CallbackHandlers(Screens(None, None, None, None))
     updates = [_update(ALLOWED, data="menu_main") for _ in range(settings.rate_limit_calls + 1)]
 
     for update in updates:
@@ -77,7 +78,7 @@ async def test_buttons_share_the_rate_limit():
     assert all(u.callback_query.edit_message_text.await_count == 1 for u in updates[:-1])
     last = updates[-1].callback_query
     last.edit_message_text.assert_not_awaited()
-    assert "Rate limit" in last.answer.await_args.args[0]
+    assert "Troppe richieste" in last.answer.await_args.args[0]
 
 
 def test_token_never_reaches_the_log(capsys):
@@ -107,16 +108,15 @@ class _Broken:
         return fail
 
 
-@pytest.mark.parametrize("handlers, command", [
-    (SystemHandlers, "status_command"), (SystemHandlers, "cpu_command"), (SystemHandlers, "memory_command"),
-    (SystemHandlers, "disk_command"), (SystemHandlers, "temp_command"), (SystemHandlers, "uptime_command"),
-    (DockerHandlers, "docker_command"), (BasicHandlers, "alerts_command"),
-])
-async def test_a_failing_command_answers_without_the_error_text(handlers, command):
-    update = _update(ALLOWED)
-    update.message.chat = SimpleNamespace(send_action=AsyncMock())
+def _broken():
+    return Screens(_Broken(), _Broken(), _Broken(), _Broken())
 
-    await getattr(handlers(_Broken()), command)(update, Mock(bot=AsyncMock()))
+
+@pytest.mark.parametrize("command", ["status", "cpu", "memory", "disk", "temp", "uptime", "docker", "alerts"])
+async def test_a_failing_command_answers_without_the_error_text(command):
+    update = _update(ALLOWED)
+
+    await CommandHandlers(_broken()).command(command)(update, Mock(bot=AsyncMock()))
 
     update.message.reply_text.assert_awaited_once_with(GENERIC_ERROR)
 
@@ -135,7 +135,7 @@ async def test_an_unexpected_error_in_a_handler_answers_without_its_text():
 async def test_a_failing_button_answers_without_the_error_text():
     update = _update(ALLOWED, data="cmd_status")
 
-    await CallbackHandlers(_Broken(), None).handle_callback(update, None)
+    await CallbackHandlers(_broken()).handle_callback(update, None)
 
     edit = update.callback_query.edit_message_text
     edit.assert_awaited_once()
@@ -146,7 +146,7 @@ async def test_heartbeat_is_written_only_when_telegram_answers(tmp_path, monkeyp
     beat = tmp_path / "heartbeat"
     monkeypatch.setattr(settings, "heartbeat_file", str(beat))
     app = Mock(bot=Mock(get_me=AsyncMock(side_effect=RuntimeError("network down"))))
-    monitor = HealthMonitor(None, None, app)
+    monitor = HealthMonitor(_Broken(), None, app)
 
     await monitor.beat()
     assert not beat.exists()

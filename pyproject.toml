@@ -35,8 +35,6 @@ strict_equality = true
 
 [[tool.mypy.overrides]]
 module = [
-    "matplotlib.*",
-    "seaborn.*",
     "psutil.*",
 ]
 ignore_missing_imports = true

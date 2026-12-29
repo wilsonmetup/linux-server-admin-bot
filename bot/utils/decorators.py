@@ -9,7 +9,8 @@ from typing import Callable, Dict, Optional
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from config import GENERIC_ERROR, get_logger, settings
+from bot.texts import GENERIC_ERROR, too_many_requests
+from config import get_logger, settings
 
 logger = get_logger(__name__)
 
@@ -103,9 +104,7 @@ def rate_limited(calls: int = 10, period: int = 60) -> Callable:
 
             wait_time = rate_limit_wait(user.id, calls, period)
             if wait_time:
-                await update.message.reply_text(
-                    f"⚠️ Rate limit exceeded. Please wait {wait_time} seconds before trying again."
-                )
+                await update.message.reply_text(too_many_requests(wait_time))
                 return None
 
             return await func(*args, **kwargs)

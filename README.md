@@ -18,23 +18,20 @@ Telegram bot for monitoring Ubuntu servers. Monitor system resources and receive
 - **Disk**: Root partition space usage
 
 ### 🐳 Docker (read only)
-- Paginated container list (10 per page)
-- Container detail view with CPU, memory, IP, ports
+- Containers grouped by Compose project, 10 per page
+- Container detail view with CPU, memory, network, disk, processes, IP, ports
 - No actions: the bot cannot start, stop or restart anything
 - Container status with health indicators
-- Graceful detection when Docker is not available
-
-### 📈 Visualizations
-- Beautiful matplotlib charts for all metrics
-- CPU usage per core
-- Memory distribution pie charts
-- Disk usage visualization
+- Says when Docker does not answer, instead of showing an empty list
 
 ### 🔔 Automated Alerts
 - Configurable thresholds for CPU, RAM, and disk
-- Automatic notifications when limits exceeded
-- Smart cooldown to prevent spam
-- Alert severity levels (info, warning, critical)
+- One message when a problem starts and one when it ends, only if it lasts (`ALERT_CONFIRM_CHECKS`)
+- Processes killed by the kernel for lack of memory, at most one message per hour
+- Messages are sent again when Telegram was unreachable
+- `/silenzia 60` holds the alerts, for example during a deploy; it only affects the bot's own messages
+
+The bot writes in Italian; all its texts are in `bot/texts.py`.
 
 ### 🔒 Security
 - Only the listed users, only in private chats; everyone else gets no answer
@@ -110,8 +107,8 @@ Just type `/start` to see the interactive menu!
 - `/status` - Overall system status summary
 
 #### System Monitoring
-- `/cpu` - Detailed CPU information with chart
-- `/memory` - Memory usage with visualization
+- `/cpu` - Detailed CPU information
+- `/memory` - Memory usage
 - `/disk` - Disk space usage
 - `/temp` - System temperature sensors
 - `/uptime` - System uptime
@@ -120,7 +117,14 @@ Just type `/start` to see the interactive menu!
 - `/docker` - Docker containers (read only)
 
 #### Alerts
-- `/alerts` - View alert configuration and active alerts
+- `/alerts` - Thresholds and open alerts
+- `/silenzia 60` or `/silenzia 2h` - Hold the alerts (max 24 hours); `/silenzia 0` turns them back on
+
+From a deploy script, on the server:
+```bash
+docker exec linux-server-admin-bot python silenzia.py 30
+```
+At the end the bot tells which problems are still open. The silence survives a restart.
 
 #### Info
 - `/author` - Bot author information
@@ -130,24 +134,13 @@ Just type `/start` to see the interactive menu!
 ```
 linux-server-admin-bot/
 ├── bot/
-│   ├── handlers/             # Command handlers
-│   │   ├── basic.py          # Start, help, alerts
-│   │   ├── system.py         # System monitoring commands
-│   │   ├── docker.py         # Docker management commands
-│   │   └── callbacks.py      # Inline keyboard callbacks
-│   ├── services/             # Business logic
-│   │   ├── system_monitor.py # psutil wrapper
-│   │   ├── alert_manager.py  # Alert system
-│   │   └── docker_manager.py # Docker container management
-│   ├── monitors/             # Background tasks
-│   │   └── health_monitor.py # Periodic health checks
+│   ├── texts.py              # Everything the bot writes
+│   ├── screens.py            # What each command and button shows
+│   ├── handlers/             # Commands and buttons
+│   ├── services/             # System, Docker, alerts, outgoing messages
+│   ├── monitors/             # Periodic checks
 │   ├── models/               # Data models
-│   │   └── metrics.py        # Dataclasses for metrics
-│   └── utils/                # Utilities
-│       ├── decorators.py     # Auth, rate limiting, logging
-│       ├── formatters.py     # Message formatting
-│       ├── keyboards.py      # Inline keyboard layouts
-│       └── charts.py         # Chart generation
+│   └── utils/                # Authorization, rate limiting, keyboards
 ├── config/                   # Configuration
 │   ├── settings.py           # Pydantic settings
 │   ├── constants.py          # Constants and enums
@@ -155,6 +148,7 @@ linux-server-admin-bot/
 ├── tests/                    # Unit tests
 ├── docs/                     # Documentation
 ├── main.py                   # Application entry point
+├── silenzia.py               # Silence, also from a deploy script
 ├── Dockerfile                # Multi-stage Docker build
 ├── docker-compose.yml        # Docker Compose config
 └── requirements.txt          # Python dependencies
@@ -180,7 +174,7 @@ linux-server-admin-bot/
 | `MEMORY_ALERT_THRESHOLD` | Memory usage alert threshold (%) | ❌ No | 80 |
 | `DISK_ALERT_THRESHOLD` | Disk usage alert threshold (%) | ❌ No | 90 |
 | `ALERT_CHECK_INTERVAL` | Alert check interval (seconds) | ❌ No | 300 |
-| `ALERT_COOLDOWN` | Alert cooldown period (seconds) | ❌ No | 600 |
+| `ALERT_CONFIRM_CHECKS` | Checks in a row to start or end an alert | ❌ No | 2 |
 | `RATE_LIMIT_CALLS` | Max calls per period, buttons included | ❌ No | 30 |
 | `RATE_LIMIT_PERIOD` | Rate limit period (seconds) | ❌ No | 60 |
 | `DOCKER_GID` | Group that owns the Docker socket (`setup.sh` writes it) | ✅ Yes | - |
@@ -189,7 +183,7 @@ linux-server-admin-bot/
 
 ### Docker Access
 
-The bot has no volumes. Only `docker-proxy` mounts the Docker socket, on an internal network that nothing else uses.
+The bot has one volume, `bot-data`, with the silence and the killed processes counter. Only `docker-proxy` mounts the Docker socket, on an internal network that nothing else uses.
 CPU, memory and uptime are those of the host; on macOS, those of the Docker Desktop virtual machine.
 
 ## 🎨 Bot Avatar
@@ -267,7 +261,6 @@ mypy bot/ config/
 ### High memory usage
 - Adjust resource limits in `docker-compose.yml`
 - Increase alert check interval
-- Reduce chart DPI in settings
 
 ### Temperature sensors not working
 - Install `lm-sensors`: `sudo apt install lm-sensors`
@@ -288,7 +281,6 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - [python-telegram-bot](https://github.com/python-telegram-bot/python-telegram-bot) - Telegram Bot framework
 - [psutil](https://github.com/giampaolo/psutil) - System monitoring
 - [docker-py](https://github.com/docker/docker-py) - Docker SDK for Python
-- [matplotlib](https://matplotlib.org/) - Visualization library
 
 ## 📧 Support
 

@@ -1,5 +1,5 @@
 # Core dependencies
-python-telegram-bot[job-queue]==21.0.1
+python-telegram-bot[job-queue,rate-limiter]==21.0.1
 python-dotenv==1.2.2
 
 # System monitoring
@@ -7,11 +7,6 @@ psutil==5.9.8
 
 # Docker management
 docker==7.1.0
-
-# Data visualization
-matplotlib==3.8.3
-seaborn==0.13.2
-Pillow==13.0.0
 
 # Scheduling
 APScheduler==3.10.4

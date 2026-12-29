@@ -4,7 +4,7 @@ name: linux-server-admin-bot
 
 services:
   linux-server-admin-bot:
-    image: linux-server-admin-bot:v0.1.1
+    image: linux-server-admin-bot:v0.1.2
     build: .
     container_name: linux-server-admin-bot
     restart: unless-stopped
@@ -19,7 +19,7 @@ services:
       MEMORY_ALERT_THRESHOLD: ${MEMORY_ALERT_THRESHOLD:-80}
       DISK_ALERT_THRESHOLD: ${DISK_ALERT_THRESHOLD:-90}
       ALERT_CHECK_INTERVAL: ${ALERT_CHECK_INTERVAL:-300}
-      ALERT_COOLDOWN: ${ALERT_COOLDOWN:-600}
+      ALERT_CONFIRM_CHECKS: ${ALERT_CONFIRM_CHECKS:-2}
       RATE_LIMIT_CALLS: ${RATE_LIMIT_CALLS:-30}
       RATE_LIMIT_PERIOD: ${RATE_LIMIT_PERIOD:-60}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -31,6 +31,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=32m,mode=1777
+    volumes:
+      - bot-data:/data
     cap_drop:
       - ALL
     security_opt:
@@ -77,3 +79,6 @@ networks:
   docker-api:
     internal: true
   telegram:
+
+volumes:
+  bot-data:
