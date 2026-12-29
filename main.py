@@ -21,110 +21,62 @@ import sys
 from typing import Optional
 
 from telegram import BotCommand
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler
+from telegram.ext import AIORateLimiter, Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from bot.handlers import BasicHandlers, CallbackHandlers, DockerHandlers, SystemHandlers
+from bot import texts
+from bot.handlers import CallbackHandlers, CommandHandlers
 from bot.monitors import HealthMonitor
+from bot.screens import Screens
 from bot.services import AlertManager, DockerManager, SystemMonitor
+from bot.utils import is_authorized
 from config import get_logger, settings, setup_logging
 
 logger = get_logger(__name__)
+
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Errors no handler caught: write them in the log and tell the user, who would otherwise see nothing."""
+    logger.error(f"Unhandled error: {type(context.error).__name__}: {context.error}")
+    if update is None or not is_authorized(update):
+        return
+    try:
+        await context.bot.send_message(chat_id=update.effective_chat.id, text=texts.GENERIC_ERROR)
+    except Exception as e:
+        logger.error(f"The user could not be told: {type(e).__name__}")
 
 
 class BotApplication:
     """Main bot application."""
 
     def __init__(self) -> None:
-        """Initialize bot application."""
         self.app: Optional[Application] = None
-        self.system_monitor: Optional[SystemMonitor] = None
-        self.alert_manager: Optional[AlertManager] = None
         self.health_monitor: Optional[HealthMonitor] = None
-        
-        # Handlers
-        self.basic_handlers: Optional[BasicHandlers] = None
-        self.system_handlers: Optional[SystemHandlers] = None
-        self.docker_handlers: Optional[DockerHandlers] = None
-        self.callback_handlers: Optional[CallbackHandlers] = None
-        
-        # Additional services
-        self.docker_manager: Optional[DockerManager] = None
 
     async def initialize(self) -> None:
         """Initialize all services and bot application."""
-        logger.info("Initializing bot application...")
-
-        # Initialize services
-        self.system_monitor = SystemMonitor()
-
-        self.alert_manager = AlertManager(
+        system_monitor = SystemMonitor()
+        alert_manager = AlertManager(
             cpu_threshold=settings.cpu_alert_threshold,
             memory_threshold=settings.memory_alert_threshold,
             disk_threshold=settings.disk_alert_threshold,
-            cooldown_seconds=settings.alert_cooldown,
+            confirm_checks=settings.alert_confirm_checks,
         )
-        
-        # Initialize Docker manager
-        self.docker_manager = DockerManager()
-        if self.docker_manager.is_available():
-            logger.info("Docker is available on this system")
-        else:
-            logger.info("Docker is not available on this system")
-
-        # Initialize bot application
-        self.app = Application.builder().token(settings.telegram_bot_token).build()
-
-        # Initialize handlers
-        self.basic_handlers = BasicHandlers(self.alert_manager)
-        self.system_handlers = SystemHandlers(self.system_monitor)
-        self.docker_handlers = DockerHandlers(self.docker_manager)
-        
-        # Callback handlers for inline keyboard buttons
-        self.callback_handlers = CallbackHandlers(
-            system_monitor=self.system_monitor,
-            alert_manager=self.alert_manager,
-            docker_manager=self.docker_manager,
+        self.app = (
+            Application.builder()
+            .token(settings.telegram_bot_token)
+            .rate_limiter(AIORateLimiter(max_retries=3))
+            .concurrent_updates(True)
+            .build()
         )
+        self.health_monitor = HealthMonitor(system_monitor, alert_manager, self.app)
 
-        # Register command handlers
-        self._register_handlers()
-
-        # Initialize health monitor
-        self.health_monitor = HealthMonitor(
-            system_monitor=self.system_monitor,
-            alert_manager=self.alert_manager,
-            bot_app=self.app,
-        )
-
+        screens = Screens(system_monitor, alert_manager, DockerManager(), self.health_monitor.silence)
+        commands = CommandHandlers(screens)
+        for name in texts.COMMANDS:
+            self.app.add_handler(CommandHandler(name, commands.command(name)))
+        self.app.add_handler(CallbackQueryHandler(CallbackHandlers(screens).handle_callback))
+        self.app.add_error_handler(on_error)
         logger.info("Bot application initialized successfully")
-
-    def _register_handlers(self) -> None:
-        """Register all command handlers."""
-        if not self.app:
-            return
-
-        # Basic commands
-        self.app.add_handler(CommandHandler("start", self.basic_handlers.start_command))
-        self.app.add_handler(CommandHandler("help", self.basic_handlers.help_command))
-        self.app.add_handler(CommandHandler("alerts", self.basic_handlers.alerts_command))
-        self.app.add_handler(CommandHandler("author", self.basic_handlers.author_command))
-
-        # System monitoring commands
-        self.app.add_handler(CommandHandler("status", self.system_handlers.status_command))
-        self.app.add_handler(CommandHandler("cpu", self.system_handlers.cpu_command))
-        self.app.add_handler(CommandHandler("memory", self.system_handlers.memory_command))
-        self.app.add_handler(CommandHandler("disk", self.system_handlers.disk_command))
-        self.app.add_handler(CommandHandler("temp", self.system_handlers.temp_command))
-        self.app.add_handler(CommandHandler("uptime", self.system_handlers.uptime_command))
-
-        # Docker commands
-        self.app.add_handler(CommandHandler("docker", self.docker_handlers.docker_command))
-
-        # Callback query handler for inline keyboard buttons
-        self.app.add_handler(CallbackQueryHandler(self.callback_handlers.handle_callback))
-        logger.info("Callback query handler registered")
-
-        logger.info("All command handlers registered")
 
     async def start(self) -> None:
         """Start the bot application."""
@@ -150,20 +102,7 @@ class BotApplication:
 
     async def _set_bot_commands(self) -> None:
         """Set the bot commands menu visible in Telegram."""
-        commands = [
-            BotCommand("start", "🚀 Main menu"),
-            BotCommand("status", "📊 System status"),
-            BotCommand("cpu", "🖥️ CPU information"),
-            BotCommand("memory", "💾 Memory usage"),
-            BotCommand("disk", "💿 Disk usage"),
-            BotCommand("temp", "🌡️ System temperature"),
-            BotCommand("uptime", "🕐 System uptime"),
-            BotCommand("docker", "🐳 Docker containers"),
-            BotCommand("alerts", "🔔 Alert configuration"),
-            BotCommand("author", "👨‍💻 Bot author"),
-            BotCommand("help", "❓ Help"),
-        ]
-        
+        commands = [BotCommand(name, description) for name, description in texts.COMMANDS.items()]
         await self.app.bot.set_my_commands(commands)
         logger.info("Bot commands menu configured")
 

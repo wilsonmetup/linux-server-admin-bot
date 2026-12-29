@@ -3,7 +3,7 @@ Data models for system metrics, alerts, and responses.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from config.constants import AlertType
 
@@ -97,20 +97,14 @@ class DiskMetrics:
 
 @dataclass
 class Alert:
-    """System alert."""
+    """A metric over its threshold; resolved is set only on the copy that tells the end."""
 
     alert_type: AlertType
-    title: str
-    message: str
-    severity: str  # info, warning, critical
-    metric_value: float
+    percent: float
     threshold: float
-    timestamp: datetime = field(default_factory=datetime.now)
-    acknowledged: bool = False
-
-    def __str__(self) -> str:
-        """String representation of alert."""
-        return f"[{self.severity.upper()}] {self.title}: {self.message}"
+    detail: str = ""
+    since: datetime = field(default_factory=datetime.now)
+    resolved: Optional[datetime] = None
 
 
 @dataclass

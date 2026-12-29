@@ -1,506 +1,69 @@
 """
-Callback query handlers for inline keyboard buttons.
+Inline keyboard buttons: each one replaces the message with its screen.
 """
 from telegram import Update
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
-from bot.services import AlertManager, DockerManager, SystemMonitor
-from bot.utils import (
-    chart_generator,
-    escape_markdown,
-    format_all_disk_metrics,
-    format_cpu_metrics,
-    format_disk_metrics,
-    format_memory_metrics,
-    format_system_status,
-    get_back_to_main_keyboard,
-    get_container_detail_keyboard,
-    get_container_list_keyboard,
-    get_docker_back_keyboard,
-    get_docker_menu_keyboard,
-    get_main_menu_keyboard,
-    is_authorized,
-    rate_limit_wait,
-)
-from config import EMOJI, GENERIC_ERROR, get_logger, settings
+from bot import texts
+from bot.screens import Screen, Screens
+from bot.utils import is_authorized, rate_limit_wait
+from config import get_logger, settings
 
 logger = get_logger(__name__)
 
-
-async def _safe_delete_message(message) -> bool:
-    """Safely delete a message, ignoring errors if it can't be deleted."""
-    try:
-        await message.delete()
-        return True
-    except BadRequest as e:
-        logger.debug(f"Could not delete message: {e}")
-        return False
+SIMPLE = ("status", "cpu", "memory", "disk", "temp", "uptime", "alerts", "help", "docker")
 
 
 class CallbackHandlers:
-    """Handlers for inline keyboard callback queries."""
-
-    def __init__(
-        self,
-        system_monitor: SystemMonitor,
-        alert_manager: AlertManager,
-        docker_manager: DockerManager = None,
-    ) -> None:
-        """
-        Initialize callback handlers.
-
-        Args:
-            system_monitor: System monitor service
-            alert_manager: Alert manager service
-            docker_manager: Docker manager service (optional)
-        """
-        self.system_monitor = system_monitor
-        self.alert_manager = alert_manager
-        self.docker_manager = docker_manager
+    def __init__(self, screens: Screens) -> None:
+        self.screens = screens
 
     async def handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """
-        Main callback handler that routes to specific handlers.
-
-        Args:
-            update: Telegram update
-            context: Bot context
-        """
+        """Check who pressed the button, then show the screen it asks for."""
         query = update.callback_query
-
         if not is_authorized(update):
             return
 
         user = update.effective_user
         wait_time = rate_limit_wait(user.id, settings.rate_limit_calls, settings.rate_limit_period)
-        if wait_time:
-            await query.answer(f"Rate limit: wait {wait_time} seconds.")
-            return
-        await query.answer()
-
-        data = query.data
-        logger.info(f"Callback from user {user.id}: {data}")
-
         try:
-            # Menu navigation
-            if data == "menu_main":
-                await self._show_main_menu(query)
+            await query.answer(texts.too_many_requests(wait_time) if wait_time else None)
+        except BadRequest as e:
+            logger.info(f"Button pressed too long ago to be confirmed: {e}")
+        if wait_time or query.data == "noop":
+            return
 
-            # System commands
-            elif data == "cmd_status":
-                await self._handle_status(query)
-            elif data == "cmd_cpu":
-                await self._handle_cpu(query, context)
-            elif data == "cmd_memory":
-                await self._handle_memory(query, context)
-            elif data == "cmd_disk":
-                await self._handle_disk(query)
-            elif data == "cmd_temp":
-                await self._handle_temp(query)
-            elif data == "cmd_uptime":
-                await self._handle_uptime(query)
-            elif data == "cmd_alerts":
-                await self._handle_alerts(query)
-            elif data == "cmd_help":
-                await self._handle_help(query)
-
-            # Docker commands
-            elif data == "cmd_docker":
-                await self._handle_docker(query)
-            elif data == "docker_list" or data.startswith("docker_list|"):
-                page = 0
-                if "|" in data:
-                    page = int(data.split("|")[1])
-                await self._handle_docker_list(query, page)
-            elif data.startswith("docker_page|"):
-                page = int(data.split("|")[1])
-                await self._handle_docker_list(query, page)
-            elif data.startswith("docker_detail|"):
-                container_id = data.split("|")[1]
-                await self._handle_docker_detail(query, container_id)
-            elif data == "noop":
-                pass  # Do nothing for pagination indicator
-
-            else:
-                await query.edit_message_text(f"Unknown action: {data}")
-
+        logger.info(f"Callback from user {user.id}: {query.data}")
+        try:
+            screen = await self._screen(query.data)
         except Exception as e:
-            logger.error(f"Error handling callback {data}: {e}")
-            await query.edit_message_text(
-                GENERIC_ERROR,
-                reply_markup=get_back_to_main_keyboard()
-            )
+            logger.error(f"Error handling callback {query.data}: {e}", exc_info=True)
+            screen = Screen(texts.GENERIC_ERROR)
+        await self._show(query, screen)
 
-    async def _show_main_menu(self, query) -> None:
-        """Show the main menu."""
-        message = (
-            f"{EMOJI['rocket']} *Linux Server Admin Bot*\n\n"
-            f"Welcome\\! Select an option below:"
-        )
-        # If coming from a photo message, delete and send new message
+    async def _screen(self, data: str) -> Screen:
+        name, *args = data.split("|")
+        if name == "menu_main":
+            return await self.screens.main_menu()
+        if name.startswith("cmd_") and name[4:] in SIMPLE:
+            return await getattr(self.screens, name[4:])()
+        if name in ("docker_list", "docker_page"):
+            return await self.screens.docker()
+        if name == "docker_project" and len(args) == 2:
+            return await self.screens.project(args[0], int(args[1]))
+        if name == "docker_detail" and len(args) == 1:
+            return await self.screens.container(args[0])
+        return Screen(texts.UNKNOWN_ACTION)
+
+    @staticmethod
+    async def _show(query, screen: Screen) -> None:
+        """The charts of the previous version were photos: their text cannot be replaced, so answer below."""
         if query.message.photo:
-            await _safe_delete_message(query.message)
-            await query.message.chat.send_message(
-                message,
-                parse_mode="MarkdownV2",
-                reply_markup=get_main_menu_keyboard()
-            )
-        else:
-            await query.edit_message_text(
-                message,
-                parse_mode="MarkdownV2",
-                reply_markup=get_main_menu_keyboard()
-            )
-
-    async def _handle_status(self, query) -> None:
-        """Handle system status callback."""
-        status = self.system_monitor.get_system_status()
-        message = format_system_status(status)
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_cpu(self, query, context) -> None:
-        """Handle CPU callback."""
-        cpu = self.system_monitor.get_cpu_metrics()
-        message = format_cpu_metrics(cpu)
-        
-        # Generate chart
-        chart_buf = chart_generator.generate_cpu_chart(cpu.percent, cpu.per_cpu)
-        
-        # Send new message with photo (can't edit to photo)
-        await _safe_delete_message(query.message)
-        await context.bot.send_photo(
-            chat_id=query.message.chat_id,
-            photo=chart_buf,
-            caption=message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_memory(self, query, context) -> None:
-        """Handle memory callback."""
-        memory = self.system_monitor.get_memory_metrics()
-        message = format_memory_metrics(memory)
-        
-        # Generate chart
-        chart_buf = chart_generator.generate_memory_chart(
-            memory.total_gb, memory.used_gb, memory.available_gb, memory.percent
-        )
-        
-        await _safe_delete_message(query.message)
-        await context.bot.send_photo(
-            chat_id=query.message.chat_id,
-            photo=chart_buf,
-            caption=message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_disk(self, query) -> None:
-        """Handle disk callback."""
-        disks = self.system_monitor.get_all_disk_metrics()
-        message = format_all_disk_metrics(disks)
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_alerts(self, query) -> None:
-        """Handle alerts callback."""
-        active_alerts = self.alert_manager.get_active_alerts()
-        
-        message = f"{EMOJI['alert']} *ALERT CONFIGURATION*\n\n"
-        message += f"*Thresholds*\n"
-        message += f"  {EMOJI['cpu']} CPU: *{settings.cpu_alert_threshold}%*\n"
-        message += f"  {EMOJI['memory']} Memory: *{settings.memory_alert_threshold}%*\n"
-        message += f"  {EMOJI['disk']} Disk: *{settings.disk_alert_threshold}%*\n\n"
-        
-        if active_alerts:
-            message += f"*Active Alerts:* {len(active_alerts)}\n"
-            for alert in active_alerts[:5]:
-                message += f"🔴 {escape_markdown(alert.message)}\n"
-        else:
-            message += f"{EMOJI['success']} No active alerts"
-
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_help(self, query) -> None:
-        """Handle help callback."""
-        message = f"*{EMOJI['help']} Available Commands*\n\n"
-        
-        message += "*📊 System Monitoring*\n"
-        message += "`/status` \\- System overview\n"
-        message += "`/cpu` \\- CPU information\n"
-        message += "`/memory` \\- Memory usage\n"
-        message += "`/disk` \\- Disk usage\n"
-        message += "`/temp` \\- System temperature\n"
-        message += "`/uptime` \\- System uptime\n\n"
-        
-        message += "*🔔 Alerts*\n"
-        message += "`/alerts` \\- Alert configuration\n\n"
-        
-        message += "*ℹ️ Info*\n"
-        message += "`/author` \\- Bot author\n\n"
-        
-        message += "_Use the menu buttons for easier navigation\\!_"
-
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_temp(self, query) -> None:
-        """Handle temperature callback."""
-        temps = self.system_monitor.get_temperature()
-
-        if not temps:
-            message = (
-                f"{EMOJI['warning']} No temperature sensors found\\.\n\n"
-                f"_This may happen if:_\n"
-                f"• Hardware has no sensors\n"
-                f"• Drivers are not installed\n"
-                f"• Container has no access to /sys"
-            )
-            await query.edit_message_text(
-                message,
-                parse_mode="MarkdownV2",
-                reply_markup=get_back_to_main_keyboard()
-            )
+            await query.message.chat.send_message(screen.text, parse_mode="HTML", reply_markup=screen.keyboard)
             return
-
-        message = f"{EMOJI['temp']} *SYSTEM TEMPERATURE*\n\n"
-
-        for sensor_type, sensors in temps.items():
-            sensor_name = escape_markdown(sensor_type.replace("_", " ").title())
-            message += f"*{sensor_name}:*\n"
-
-            for sensor in sensors:
-                label = escape_markdown(sensor.label or "Sensor")
-                current = sensor.current
-                high = sensor.high
-                critical = sensor.critical
-
-                if critical and current >= critical:
-                    status = "🔴"
-                elif high and current >= high:
-                    status = "🟡"
-                else:
-                    status = "🟢"
-
-                temp_str = escape_markdown(f"{current:.1f}°C")
-                message += f"  {status} {label}: {temp_str}"
-
-                if high or critical:
-                    limits = []
-                    if high:
-                        limits.append(f"max: {high:.0f}°C")
-                    if critical:
-                        limits.append(f"crit: {critical:.0f}°C")
-                    limits_str = escape_markdown(f" ({', '.join(limits)})")
-                    message += limits_str
-                message += "\n"
-
-            message += "\n"
-
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_uptime(self, query) -> None:
-        """Handle uptime callback."""
-        info = self.system_monitor.get_uptime_info()
-
-        boot_time_str = info["boot_time"].strftime("%d/%m/%Y %H:%M:%S")
-        
-        message = f"{EMOJI['clock']} *SYSTEM UPTIME*\n\n"
-        
-        uptime_parts = []
-        if info["days"] > 0:
-            uptime_parts.append(f"{info['days']} day{'s' if info['days'] != 1 else ''}")
-        if info["hours"] > 0:
-            uptime_parts.append(f"{info['hours']} hour{'s' if info['hours'] != 1 else ''}")
-        uptime_parts.append(f"{info['minutes']} minute{'s' if info['minutes'] != 1 else ''}")
-        
-        uptime_str = escape_markdown(", ".join(uptime_parts))
-        boot_str = escape_markdown(boot_time_str)
-        
-        message += f"⏱️ *Uptime:* {uptime_str}\n\n"
-        message += f"🔄 *Last boot:* {boot_str}\n\n"
-        
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_back_to_main_keyboard()
-        )
-
-    async def _handle_docker(self, query) -> None:
-        """Handle Docker menu callback."""
-        if not self.docker_manager:
-            await query.edit_message_text(
-                f"{EMOJI['docker']} *DOCKER*\n\n"
-                f"{EMOJI['error']} Docker manager not initialized\\.",
-                parse_mode="MarkdownV2",
-                reply_markup=get_back_to_main_keyboard()
-            )
-            return
-
-        if not self.docker_manager.is_available():
-            error_msg = self.docker_manager.get_error_message() or "Unknown error"
-            message = (
-                f"{EMOJI['docker']} *DOCKER*\n\n"
-                f"{EMOJI['error']} Docker is not available on this server\\.\n\n"
-                f"_Possible reasons:_\n"
-                f"• Docker is not installed\n"
-                f"• Docker daemon is not running\n"
-                f"• No permission to access Docker socket\n\n"
-                f"_Error:_ `{escape_markdown(error_msg[:100])}`"
-            )
-            await query.edit_message_text(
-                message,
-                parse_mode="MarkdownV2",
-                reply_markup=get_back_to_main_keyboard()
-            )
-            return
-
-        counts = self.docker_manager.get_container_count()
-        message = (
-            f"{EMOJI['docker']} *DOCKER*\n\n"
-            f"{EMOJI['success']} Docker is available\n\n"
-            f"*Containers:*\n"
-            f"  🟢 Running: {counts['running']}\n"
-            f"  🔴 Stopped: {counts['stopped']}\n"
-            f"  📦 Total: {counts['total']}\n\n"
-            f"_Select an option below:_"
-        )
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_docker_menu_keyboard()
-        )
-
-    async def _handle_docker_list(self, query, page: int = 0) -> None:
-        """Handle Docker list containers callback with pagination."""
-        if not self.docker_manager or not self.docker_manager.is_available():
-            await query.edit_message_text(
-                f"{EMOJI['error']} Docker is not available\\.",
-                parse_mode="MarkdownV2",
-                reply_markup=get_back_to_main_keyboard()
-            )
-            return
-
-        containers, total, total_pages = self.docker_manager.get_containers_page(page=page, per_page=10)
-
-        if total == 0:
-            message = (
-                f"{EMOJI['container']} *CONTAINERS*\n\n"
-                f"No containers found\\."
-            )
-            await query.edit_message_text(
-                message,
-                parse_mode="MarkdownV2",
-                reply_markup=get_docker_back_keyboard()
-            )
-            return
-
-        counts = self.docker_manager.get_container_count()
-        message = (
-            f"{EMOJI['container']} *CONTAINERS* "
-            f"\\(🟢 {counts['running']} \\| 🔴 {counts['stopped']} \\| 📦 {total}\\)\n\n"
-            f"_Select a container to see details:_"
-        )
-
-        keyboard = get_container_list_keyboard(
-            containers=containers,
-            page=page,
-            total_pages=total_pages,
-            get_status_emoji=self.docker_manager.get_status_emoji
-        )
-
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=keyboard
-        )
-
-    async def _handle_docker_detail(self, query, container_id: str) -> None:
-        """Handle Docker container detail view."""
-        if not self.docker_manager or not self.docker_manager.is_available():
-            await query.edit_message_text(
-                f"{EMOJI['error']} Docker is not available\\.",
-                parse_mode="MarkdownV2",
-                reply_markup=get_back_to_main_keyboard()
-            )
-            return
-
-        container = self.docker_manager.get_container_by_id(container_id)
-
-        if not container:
-            await query.edit_message_text(
-                f"{EMOJI['error']} Container not found\\.",
-                parse_mode="MarkdownV2",
-                reply_markup=get_docker_back_keyboard()
-            )
-            return
-
-        status_emoji = self.docker_manager.get_status_emoji(container.status)
-        name = escape_markdown(container.name)
-        image = escape_markdown(container.image[:40])
-        status = escape_markdown(container.uptime or container.status)
-
-        message = f"{status_emoji} *{name}*\n\n"
-        message += f"*Status:* {status}\n"
-        message += f"*Image:* `{image}`\n"
-
-        if container.health:
-            health = escape_markdown(container.health)
-            message += f"*Health:* {health}\n"
-
-        if container.ip_address:
-            ip = escape_markdown(container.ip_address)
-            message += f"*IP:* `{ip}`\n"
-
-        if container.ports:
-            ports = escape_markdown(container.ports)
-            message += f"*Ports:* {ports}\n"
-
-        message += "\n"
-
-        # Resource usage (only for running containers)
-        if container.status == 'running':
-            if container.cpu_percent is not None:
-                cpu = escape_markdown(f"{container.cpu_percent:.1f}%")
-                message += f"*CPU:* {cpu}\n"
-
-            if container.memory_mb is not None:
-                if container.memory_limit_mb and container.memory_percent:
-                    mem = escape_markdown(
-                        f"{container.memory_mb:.1f} / {container.memory_limit_mb:.0f} MB ({container.memory_percent:.1f}%)"
-                    )
-                else:
-                    mem = escape_markdown(f"{container.memory_mb:.1f} MB")
-                message += f"*Memory:* {mem}\n"
-
-            message += "\n"
-
-        # Timestamps
-        if container.created:
-            created = escape_markdown(container.created)
-            message += f"*Created:* {created}\n"
-
-        await query.edit_message_text(
-            message,
-            parse_mode="MarkdownV2",
-            reply_markup=get_container_detail_keyboard(container.short_id)
-        )
+        try:
+            await query.edit_message_text(screen.text, parse_mode="HTML", reply_markup=screen.keyboard)
+        except BadRequest as e:
+            if "not modified" not in str(e):
+                raise

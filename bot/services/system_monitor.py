@@ -2,7 +2,7 @@
 System monitoring service using psutil.
 """
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional
 
 import psutil
 
@@ -14,6 +14,27 @@ logger = get_logger(__name__)
 
 class SystemMonitor:
     """Service for monitoring system resources."""
+
+    def __init__(self) -> None:
+        self._cpu_before: Optional[tuple] = None
+
+    def get_cpu_average(self) -> Optional[float]:
+        """CPU usage between the previous call and this one, None the first time."""
+        times = psutil.cpu_times()
+        total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
+        idle = times.idle + getattr(times, "iowait", 0)
+        before, self._cpu_before = self._cpu_before, (total, idle)
+        if before is None or total <= before[0]:
+            return None
+        return round(100 * (1 - (idle - before[1]) / (total - before[0])), 1)
+
+    def get_oom_kills(self, path: str = "/proc/vmstat") -> Optional[int]:
+        """Processes the kernel killed for lack of memory since boot, None where Linux does not say it."""
+        try:
+            with open(path) as vmstat:
+                return next((int(line.split()[1]) for line in vmstat if line.startswith("oom_kill ")), None)
+        except OSError:
+            return None
 
     def get_cpu_metrics(self, interval: float = 1.0) -> CPUMetrics:
         """
@@ -102,31 +123,6 @@ class SystemMonitor:
         except Exception as e:
             logger.error(f"Error getting disk metrics for {mount_point}: {e}")
             raise
-
-    def get_all_disk_metrics(self) -> List[DiskMetrics]:
-        """
-        Get disk usage metrics for the host root partition.
-
-        Returns:
-            List with the root disk metrics
-        """
-        try:
-            # Get root disk usage
-            usage = psutil.disk_usage('/')
-            
-            return [DiskMetrics(
-                total=usage.total,
-                used=usage.used,
-                free=usage.free,
-                percent=usage.percent,
-                mount_point='/',
-                device='',
-                fstype='',
-            )]
-            
-        except Exception as e:
-            logger.error(f"Error getting disk metrics: {e}")
-            return []
 
     def get_system_status(self) -> SystemStatus:
         """
