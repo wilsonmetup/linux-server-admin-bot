@@ -10,11 +10,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import healthcheck
-from bot.handlers import CallbackHandlers
+from bot.handlers import BasicHandlers, CallbackHandlers, DockerHandlers, SystemHandlers
 from bot.monitors import HealthMonitor
 from bot.utils import authorized_only, decorators
 from config import setup_logging, settings
 
+GENERIC_ERROR = "❌ Something went wrong. The details are in the bot log."
 ALLOWED = settings.allowed_user_ids[0]
 STRANGER = ALLOWED + 1
 
@@ -95,6 +96,50 @@ def test_token_never_reaches_the_log(capsys):
     assert "Fatal error: bad token <token>" in out
     assert "RuntimeError: bad token <token>" in out
     assert settings.telegram_bot_token not in out
+
+
+class _Broken:
+    """A service whose every method fails with a message that carries the token."""
+
+    def __getattr__(self, name):
+        def fail(*args, **kwargs):
+            raise RuntimeError(f"https://api.telegram.org/bot{settings.telegram_bot_token}/getMe")
+        return fail
+
+
+@pytest.mark.parametrize("handlers, command", [
+    (SystemHandlers, "status_command"), (SystemHandlers, "cpu_command"), (SystemHandlers, "memory_command"),
+    (SystemHandlers, "disk_command"), (SystemHandlers, "temp_command"), (SystemHandlers, "uptime_command"),
+    (DockerHandlers, "docker_command"), (BasicHandlers, "alerts_command"),
+])
+async def test_a_failing_command_answers_without_the_error_text(handlers, command):
+    update = _update(ALLOWED)
+    update.message.chat = SimpleNamespace(send_action=AsyncMock())
+
+    await getattr(handlers(_Broken()), command)(update, Mock(bot=AsyncMock()))
+
+    update.message.reply_text.assert_awaited_once_with(GENERIC_ERROR)
+
+
+async def test_an_unexpected_error_in_a_handler_answers_without_its_text():
+    update = _update(ALLOWED)
+
+    @decorators.error_handler
+    async def handler(self, update, context):
+        _Broken().anything()
+
+    await handler(None, update, None)
+    update.message.reply_text.assert_awaited_once_with(GENERIC_ERROR)
+
+
+async def test_a_failing_button_answers_without_the_error_text():
+    update = _update(ALLOWED, data="cmd_status")
+
+    await CallbackHandlers(_Broken(), None).handle_callback(update, None)
+
+    edit = update.callback_query.edit_message_text
+    edit.assert_awaited_once()
+    assert edit.await_args.args[0] == GENERIC_ERROR
 
 
 async def test_heartbeat_is_written_only_when_telegram_answers(tmp_path, monkeypatch):

@@ -15,7 +15,7 @@ from bot.utils import (
     format_system_status,
     standard_handler,
 )
-from config import EMOJI, get_logger, settings
+from config import EMOJI, GENERIC_ERROR, get_logger, settings
 
 logger = get_logger(__name__)
 
@@ -47,7 +47,7 @@ class SystemHandlers:
             await update.message.reply_text(message, parse_mode="MarkdownV2")
         except Exception as e:
             logger.error(f"Error in status_command: {e}")
-            await update.message.reply_text(f"❌ Error getting system status: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)
 
     @standard_handler
     async def cpu_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -75,7 +75,7 @@ class SystemHandlers:
 
         except Exception as e:
             logger.error(f"Error in cpu_command: {e}")
-            await update.message.reply_text(f"❌ Error getting CPU information: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)
 
     @standard_handler
     async def memory_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -105,7 +105,7 @@ class SystemHandlers:
 
         except Exception as e:
             logger.error(f"Error in memory_command: {e}")
-            await update.message.reply_text(f"❌ Error getting memory information: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)
 
     @standard_handler
     async def disk_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -133,7 +133,7 @@ class SystemHandlers:
 
         except Exception as e:
             logger.error(f"Error in disk_command: {e}")
-            await update.message.reply_text(f"❌ Error getting disk information: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)
 
     @standard_handler
     async def temp_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -197,7 +197,7 @@ class SystemHandlers:
 
         except Exception as e:
             logger.error(f"Error in temp_command: {e}")
-            await update.message.reply_text(f"❌ Error getting temperature: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)
 
     @standard_handler
     async def uptime_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -232,4 +232,4 @@ class SystemHandlers:
 
         except Exception as e:
             logger.error(f"Error in uptime_command: {e}")
-            await update.message.reply_text(f"❌ Error getting uptime: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)

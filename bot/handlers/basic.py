@@ -6,7 +6,7 @@ from telegram.ext import ContextTypes
 
 from bot.services import AlertManager
 from bot.utils import escape_markdown, get_main_menu_keyboard, standard_handler
-from config import COMMANDS, EMOJI, get_logger
+from config import COMMANDS, EMOJI, GENERIC_ERROR, get_logger
 
 logger = get_logger(__name__)
 
@@ -120,7 +120,7 @@ class BasicHandlers:
 
         except Exception as e:
             logger.error(f"Error in alerts_command: {e}")
-            await update.message.reply_text(f"❌ Error getting alerts: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)
 
     @standard_handler
     async def author_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

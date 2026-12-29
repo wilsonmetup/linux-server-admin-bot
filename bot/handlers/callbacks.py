@@ -23,7 +23,7 @@ from bot.utils import (
     is_authorized,
     rate_limit_wait,
 )
-from config import EMOJI, get_logger, settings
+from config import EMOJI, GENERIC_ERROR, get_logger, settings
 
 logger = get_logger(__name__)
 
@@ -128,7 +128,7 @@ class CallbackHandlers:
         except Exception as e:
             logger.error(f"Error handling callback {data}: {e}")
             await query.edit_message_text(
-                f"❌ Error: {str(e)[:200]}",
+                GENERIC_ERROR,
                 reply_markup=get_back_to_main_keyboard()
             )
 

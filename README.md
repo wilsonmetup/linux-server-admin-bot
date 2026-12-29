@@ -183,7 +183,7 @@ linux-server-admin-bot/
 | `ALERT_COOLDOWN` | Alert cooldown period (seconds) | ❌ No | 600 |
 | `RATE_LIMIT_CALLS` | Max calls per period, buttons included | ❌ No | 30 |
 | `RATE_LIMIT_PERIOD` | Rate limit period (seconds) | ❌ No | 60 |
-| `DOCKER_GID` | Group that owns the Docker socket | ❌ No | 0 |
+| `DOCKER_GID` | Group that owns the Docker socket (`setup.sh` writes it) | ✅ Yes | - |
 | `TZ` | Time zone of dates | ❌ No | Europe/Rome |
 | `LOG_LEVEL` | Logging level | ❌ No | INFO |
 
