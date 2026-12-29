@@ -36,7 +36,7 @@ echo ""
 # Check if .env file exists
 if [ ! -f .env ]; then
     echo -e "${YELLOW}Creating .env file from template...${NC}"
-    cp .env.example .env
+    install -m 600 .env.example .env
     
     echo ""
     echo "Please edit .env file with your configuration:"
@@ -46,11 +46,12 @@ if [ ! -f .env ]; then
     echo -e "${YELLOW}Opening .env file in nano...${NC}"
     echo "Press Ctrl+X to save and exit"
     sleep 2
-    chmod 600 .env
     nano .env
 else
     echo -e "${GREEN}✓ .env file already exists${NC}"
 fi
+
+chmod 600 .env
 
 echo ""
 echo "Verifying configuration..."
@@ -76,12 +77,12 @@ echo ""
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     echo ""
     echo "Building Docker image..."
-    docker compose build
+    DOCKER_GID="${DOCKER_GID:-0}" docker compose build
 
     # The socket group differs on every host (on macOS it is 0): read it as a container sees it
     if ! grep -q "^DOCKER_GID=[0-9]" .env; then
-        SOCKET_GID=$(docker run --rm -v /var/run/docker.sock:/s:ro linux-server-admin-bot:v0.1.0 stat -c %g /s)
-        sed -i.bak "/^DOCKER_GID=/d" .env && rm .env.bak
+        SOCKET_GID=$(docker run --rm -v /var/run/docker.sock:/s:ro linux-server-admin-bot:v0.1.1 stat -c %g /s)
+        sed -i.bak "/^DOCKER_GID=/d" .env && rm .env.bak && chmod 600 .env
         echo "DOCKER_GID=$SOCKET_GID" >> .env
         echo "Docker socket group: $SOCKET_GID"
     fi

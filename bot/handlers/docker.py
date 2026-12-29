@@ -6,7 +6,7 @@ from telegram.ext import ContextTypes
 
 from bot.services import DockerManager
 from bot.utils import escape_markdown, get_back_to_main_keyboard, standard_handler
-from config import EMOJI, get_logger
+from config import EMOJI, GENERIC_ERROR, get_logger
 
 logger = get_logger(__name__)
 
@@ -72,4 +72,4 @@ class DockerHandlers:
 
         except Exception as e:
             logger.error(f"Error in docker_command: {e}")
-            await update.message.reply_text(f"❌ Error: {str(e)}")
+            await update.message.reply_text(GENERIC_ERROR)

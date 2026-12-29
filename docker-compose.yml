@@ -4,12 +4,14 @@ name: linux-server-admin-bot
 
 services:
   linux-server-admin-bot:
-    image: linux-server-admin-bot:v0.1.0
+    image: linux-server-admin-bot:v0.1.1
     build: .
     container_name: linux-server-admin-bot
     restart: unless-stopped
+    init: true
     depends_on:
-      - docker-proxy
+      docker-proxy:
+        condition: service_healthy
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set it in .env}
       TELEGRAM_ALLOWED_USER_IDS: ${TELEGRAM_ALLOWED_USER_IDS:?set it in .env}
@@ -43,9 +45,10 @@ services:
         max-file: "3"
 
   docker-proxy:
-    image: wollomatic/socket-proxy:1.14.0
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    container_name: docker-proxy
     restart: unless-stopped
-    user: "65534:${DOCKER_GID:-0}"
+    user: "65534:${DOCKER_GID:?run ./setup.sh or set it in .env}"
     command:
       - -listenip=0.0.0.0
       - -allowfrom=linux-server-admin-bot
@@ -56,6 +59,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 10s
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:

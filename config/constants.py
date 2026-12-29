@@ -99,3 +99,6 @@ TIME_FORMAT = "%H:%M:%S"
 
 # Limits
 MAX_LOG_LINES = 100
+
+# Shown in chat instead of the exception text, which can carry the token
+GENERIC_ERROR = "❌ Something went wrong. The details are in the bot log."

@@ -9,7 +9,7 @@ from typing import Callable, Dict, Optional
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from config import get_logger, settings
+from config import GENERIC_ERROR, get_logger, settings
 
 logger = get_logger(__name__)
 
@@ -180,9 +180,7 @@ def error_handler(func: Callable) -> Callable:
             logger.error(f"Error in handler {func.__name__}: {e}", exc_info=True)
             
             if update.message:
-                await update.message.reply_text(
-                    f"❌ An error occurred while processing your request:\n{str(e)[:200]}"
-                )
+                await update.message.reply_text(GENERIC_ERROR)
             
             return None
 
