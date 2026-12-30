@@ -101,16 +101,16 @@ def _oom(monitor, cid=WORKER, name="shop-worker-1", ago=5):
     )
 
 
-async def test_memory_over_70_percent_of_its_limit_is_told_with_the_name(monitor, cgroup, bot):
-    cgroup.write(WORKER, used=0.71 * GB, limit=GB)
+async def test_memory_over_95_percent_of_its_limit_is_told_with_the_name(monitor, cgroup, bot):
+    cgroup.write(WORKER, used=0.96 * GB, limit=GB)
     await _checks(monitor, 4)
 
     [text] = _sent(bot)
-    assert "Memoria alta in shop-worker-1: 71.0%" in text and "soglia (70%)" in text and "dedicati" in text
+    assert "Memoria alta in shop-worker-1: 96.0%" in text and "soglia (95%)" in text and "dedicati" in text
 
 
-async def test_memory_at_70_percent_is_not_told(monitor, cgroup, bot):
-    cgroup.write(WORKER, used=0.70 * GB, limit=GB)
+async def test_memory_at_95_percent_is_not_told(monitor, cgroup, bot):
+    cgroup.write(WORKER, used=0.95 * GB, limit=GB)
     await _checks(monitor, 4)
     assert _sent(bot) == []
 
@@ -136,13 +136,13 @@ async def test_cpu_is_measured_on_the_cpus_of_the_container(monitor, cgroup, bot
 async def test_two_containers_do_not_share_the_alert(monitor, docker, cgroup, bot):
     docker.names[DB] = "shop-db-1"
     for cid in (WORKER, DB):
-        cgroup.write(cid, used=0.9 * GB, limit=GB)
+        cgroup.write(cid, used=0.97 * GB, limit=GB)
     await _checks(monitor, 3)
     assert {t.split(" in ")[1].split(":")[0] for t in _sent(bot)} == {"shop-worker-1", "shop-db-1"}
 
 
 async def test_the_alert_of_a_stopped_container_ends(monitor, docker, cgroup, bot):
-    cgroup.write(WORKER, used=0.9 * GB, limit=GB)
+    cgroup.write(WORKER, used=0.97 * GB, limit=GB)
     await _checks(monitor, 2)
     docker.names.clear()
     await _checks(monitor, 3)
@@ -151,7 +151,7 @@ async def test_the_alert_of_a_stopped_container_ends(monitor, docker, cgroup, bo
 
 
 async def test_docker_silent_does_not_end_the_alerts(monitor, docker, cgroup, bot):
-    cgroup.write(WORKER, used=0.9 * GB, limit=GB)
+    cgroup.write(WORKER, used=0.97 * GB, limit=GB)
     await _checks(monitor, 2)
     docker.up = False
     await _checks(monitor, 5)

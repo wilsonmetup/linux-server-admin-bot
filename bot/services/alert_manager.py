@@ -22,7 +22,7 @@ class AlertManager:
         disk_threshold: float,
         confirm_checks: int = 2,
         container_cpu_threshold: float = 95,
-        container_memory_threshold: float = 70,
+        container_memory_threshold: float = 95,
     ) -> None:
         self.thresholds = {
             AlertType.CPU: cpu_threshold,
