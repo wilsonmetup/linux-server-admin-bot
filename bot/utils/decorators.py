@@ -4,7 +4,7 @@ Decorators for bot handlers.
 import functools
 import time
 from collections import defaultdict
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Hashable, Optional
 
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -16,7 +16,7 @@ logger = get_logger(__name__)
 
 
 # Rate limiting storage
-_rate_limit_storage: Dict[int, list] = defaultdict(list)
+_rate_limit_storage: Dict[Hashable, list] = defaultdict(list)
 
 
 def is_authorized(update: Update) -> bool:
@@ -30,7 +30,7 @@ def is_authorized(update: Update) -> bool:
     return False
 
 
-def rate_limit_wait(user_id: int, calls: int, period: int) -> int:
+def rate_limit_wait(user_id: Hashable, calls: int, period: int) -> int:
     """Count one call for the user; return 0 if allowed, otherwise the seconds to wait."""
     now = time.time()
     recent = [t for t in _rate_limit_storage[user_id] if now - t < period]

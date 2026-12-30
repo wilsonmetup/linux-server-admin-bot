@@ -18,6 +18,9 @@ test: ## Run tests
 test-cov: ## Run tests with coverage
 	pytest --cov=bot --cov=config --cov-report=html --cov-report=term
 
+frontend-check: ## Types, lint, tests and build of the Mini App
+	cd frontend && npm ci && npm run typecheck && npm run lint && npm test && npm run build
+
 lint: ## Run linting
 	ruff check bot/ config/ tests/
 

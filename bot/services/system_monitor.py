@@ -47,9 +47,9 @@ class SystemMonitor:
             CPU metrics
         """
         try:
-            cpu_percent = psutil.cpu_percent(interval=interval)
+            per_cpu = psutil.cpu_percent(interval=interval, percpu=True)
+            cpu_percent = round(sum(per_cpu) / len(per_cpu), 1)
             cpu_count = psutil.cpu_count()
-            per_cpu = psutil.cpu_percent(interval=0.1, percpu=True)
             
             # CPU frequency (may not be available in all systems)
             try:

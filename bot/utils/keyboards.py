@@ -3,7 +3,7 @@ Inline keyboard layouts for the bot.
 """
 from typing import List
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from bot import texts
 
@@ -24,6 +24,11 @@ def get_main_menu_keyboard() -> InlineKeyboardMarkup:
 
 def get_back_to_main_keyboard() -> InlineKeyboardMarkup:
     return _keyboard([("🏠 Menu", "menu_main")])
+
+
+def get_app_keyboard(url: str) -> InlineKeyboardMarkup:
+    menu = _keyboard([("🏠 Menu", "menu_main")]).inline_keyboard
+    return InlineKeyboardMarkup([[InlineKeyboardButton("📱 Apri la Mini App", web_app=WebAppInfo(url))], *menu])
 
 
 def get_docker_menu_keyboard(projects: List) -> InlineKeyboardMarkup:

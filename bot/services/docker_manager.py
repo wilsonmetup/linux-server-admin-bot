@@ -34,6 +34,9 @@ class ContainerInfo:
     project: str = ""
     health: Optional[str] = None
     ports: Optional[str] = None
+    service: str = ""
+    status_text: str = ""
+    full_name: str = ""
 
 
 @dataclass
@@ -65,6 +68,16 @@ class Project:
     @property
     def running(self) -> int:
         return sum(c.status == "running" for c in self.containers)
+
+
+def count_states(containers: List[ContainerInfo]) -> Dict[str, int]:
+    states = Counter(c.status for c in containers)
+    return {
+        "running": states["running"],
+        "stopped": states["exited"] + states["dead"],
+        "restarting": states["restarting"],
+        "unhealthy": sum(c.health == "unhealthy" for c in containers),
+    }
 
 
 def project_key(name: str) -> str:
@@ -173,13 +186,17 @@ class DockerManager:
 
     def _base_fields(self, raw: dict) -> dict:
         health = re.search(r"\((?:health: )?(healthy|unhealthy|starting)\)", raw.get("Status", ""))
+        full_name = raw["Names"][0].lstrip("/") if raw.get("Names") else raw["Id"][:12]
         return {
             "id": raw["Id"],
             "short_id": raw["Id"][:12],
-            "name": raw["Names"][0].lstrip("/") if raw.get("Names") else raw["Id"][:12],
+            "name": full_name,
+            "full_name": full_name,
             "image": raw.get("Image", ""),
             "status": raw.get("State", ""),
             "project": self._label(raw, "project"),
+            "service": self._label(raw, "service"),
+            "status_text": raw.get("Status", ""),
             "health": health.group(1) if health else None,
             "ports": self._format_ports(raw.get("Ports") or []),
         }

@@ -33,7 +33,10 @@ Telegram bot for monitoring Ubuntu servers. Monitor system resources and receive
 - Messages are sent again when Telegram was unreachable
 - `/silenzia 60` holds the alerts, for example during a deploy; it only affects the bot's own messages
 
-The bot writes in Italian; all its texts are in `bot/texts.py`.
+### 📱 Mini App (optional)
+- A read-only page inside Telegram: problems first, containers, system, alerts, charts up to 30 days ([details](#-mini-app))
+
+The bot writes in Italian; its texts are in `bot/texts.py`, those of the Mini App in `frontend/src`.
 
 ### 🔒 Security
 - Only the listed users, only in private chats; everyone else gets no answer
@@ -106,6 +109,7 @@ Just type `/start` to see the interactive menu!
 #### Basic
 - `/start` - Welcome message with interactive menu
 - `/help` - Show all available commands
+- `/app` - Open the Mini App
 - `/status` - Overall system status summary
 
 #### System Monitoring
@@ -131,6 +135,94 @@ At the end the bot tells which problems are still open. The silence survives a r
 #### Info
 - `/author` - Bot author information
 
+## 📱 Mini App
+
+A read-only web page inside Telegram: what needs attention first, then containers, system and alerts, with charts of
+the last hour up to 30 days. Open it with `/app` or with the menu button of the chat. Without `WEBAPP_URL` it is off
+and the bot works as before; the history is collected anyway.
+
+```
+Telegram ──https──> your proxy (TLS) ──webapp network──> bot :8080 ──> SQLite in the bot-data volume
+                                                              └──> docker-proxy (read only) ──> Docker
+```
+
+The API runs in the process of the bot, so it uses the same readings, alerts and list of users. It serves the built
+frontend too. It publishes no port: only a proxy that joins the `linux-server-admin-bot_webapp` network reaches it.
+
+### Turn it on
+
+1. Point a domain, or a subdomain, to the server.
+2. Set `WEBAPP_URL=https://monitor.example.com` in `.env`, then run `./setup.sh` (builds image and frontend) or
+   `docker compose up -d --build`.
+3. Add [`deploy/Caddyfile.example`](deploy/Caddyfile.example) to your Caddy, with your domain. If ports 80 and 443
+   already belong to the Caddy of another project, use that one: a second proxy could not take them.
+4. Let that Caddy join the network, in **its** compose file, so it stays there when it is created again:
+   ```yaml
+   services:
+     caddy:
+       networks: [default, bot-webapp]
+   networks:
+     bot-webapp:
+       external: true
+       name: linux-server-admin-bot_webapp
+   ```
+   The bot must have started once before, because it creates the network.
+5. Write `/app` to the bot. BotFather needs no setting for this button.
+
+With another proxy: forward everything to `linux-server-admin-bot:8080`; `/api` and the pages are on the same address.
+
+### Who can open it
+
+- The page sends the data signed by Telegram (`initData`); the bot checks the signature with its token, refuses data
+  older than 5 minutes and users that are not in `TELEGRAM_ALLOWED_USER_IDS`.
+- Then it gives a session of 60 minutes, kept only in the memory of the page. After that, close and open the Mini App.
+- Every answer except `/api/health` and the login needs the session and has a limit of calls per minute. None is cached.
+- There are no actions on Docker, no Swagger page, and the errors do not tell internal details.
+
+| Call | Answer |
+|---|---|
+| `GET /api/health` | The server is up, nothing else |
+| `POST /api/session` | A session, in exchange for `initData` |
+| `GET /api/overview`, `/api/system` | Server now, Docker counts, state of the history |
+| `GET /api/containers`, `/api/containers/{id}` | Containers with CPU and memory against their limits |
+| `GET /api/history?metric=&range=&container=` | `cpu`, `memory`, `swap`, `disk`, `container_cpu`, `container_memory` for `1h`, `6h`, `24h`, `7d`, `30d` |
+| `GET /api/alerts` | Open alerts, ended ones since the bot started, thresholds |
+
+### History
+
+SQLite, in `/data/monitoring.sqlite3` inside the `bot-data` volume: it survives a new container. One sample per minute
+with CPU, memory, swap, disk and Docker counts of the server, plus CPU and memory of each running container. Samples
+older than `HISTORY_RETENTION_DAYS` are deleted every hour. With 25 containers and 30 days it takes 100-150 MB of disk.
+
+Backup, also while the bot is running:
+```bash
+docker compose exec linux-server-admin-bot python -c "import sqlite3; sqlite3.connect('/data/monitoring.sqlite3').backup(sqlite3.connect('/data/backup.sqlite3'))"
+docker compose cp linux-server-admin-bot:/data/backup.sqlite3 ./monitoring-backup.sqlite3
+docker compose exec linux-server-admin-bot rm /data/backup.sqlite3
+```
+
+Restore:
+```bash
+docker compose stop linux-server-admin-bot
+docker compose run --rm --no-deps -T linux-server-admin-bot sh -c 'rm -f /data/monitoring.sqlite3*; umask 077; cat > /data/monitoring.sqlite3' < monitoring-backup.sqlite3
+docker compose up -d
+```
+
+### Frontend
+
+React, TypeScript, Vite and Recharts, in `frontend/`. The image builds it; for the checks: `make frontend-check`.
+
+### Troubleshooting
+
+- **"Aprila da Telegram"**: the page was opened in a browser. Use `/app`.
+- **"Sessione scaduta" as soon as it opens**: the clock of the server is wrong, check `timedatectl`.
+- **"Accesso non consentito"**: the user is not in `TELEGRAM_ALLOWED_USER_IDS`.
+- **502 from the proxy**: it is not in the `linux-server-admin-bot_webapp` network, or the bot is off.
+- **`/app` says it is not configured**: `WEBAPP_URL` is empty or is not an https address; the log says which.
+- **Empty charts**: the history starts with the first run of this version.
+- **"Il bot non riesce a salvare lo storico"**: the log says why. If the file is damaged, stop the bot, restore a backup
+  or delete `/data/monitoring.sqlite3*`, and start it again: a new history begins.
+
 ## 🏗️ Architecture
 
 ```
@@ -141,12 +233,15 @@ linux-server-admin-bot/
 │   ├── handlers/             # Commands and buttons
 │   ├── services/             # System, Docker, alerts, outgoing messages
 │   ├── monitors/             # Periodic checks
+│   ├── webapp/               # API of the Mini App: login, answers, headers
 │   ├── models/               # Data models
 │   └── utils/                # Authorization, rate limiting, keyboards
 ├── config/                   # Configuration
 │   ├── settings.py           # Pydantic settings
 │   ├── constants.py          # Constants and enums
 │   └── logger.py             # Logging setup
+├── frontend/                 # Mini App (React)
+├── deploy/                   # Example of the HTTPS proxy
 ├── tests/                    # Unit tests
 ├── docs/                     # Documentation
 ├── main.py                   # Application entry point
@@ -184,10 +279,19 @@ linux-server-admin-bot/
 | `DOCKER_GID` | Group that owns the Docker socket (`setup.sh` writes it) | ✅ Yes | - |
 | `TZ` | Time zone of dates | ❌ No | Europe/Rome |
 | `LOG_LEVEL` | Logging level | ❌ No | INFO |
+| `WEBAPP_URL` | Public https address of the Mini App; empty: off | ❌ No | - |
+| `WEBAPP_PORT` | Port inside the container, never published | ❌ No | 8080 |
+| `WEBAPP_AUTH_MAX_AGE_SECONDS` | Max age of the login data of Telegram (30-3600) | ❌ No | 300 |
+| `WEBAPP_SESSION_MINUTES` | Length of a session of the Mini App (5-1440) | ❌ No | 60 |
+| `WEBAPP_RATE_LIMIT` | Calls per minute of a user of the Mini App | ❌ No | 120 |
+| `METRICS_INTERVAL_SECONDS` | Seconds between two samples of the history (10-3600) | ❌ No | 60 |
+| `HISTORY_RETENTION_DAYS` | Days of history kept (1-365) | ❌ No | 30 |
+| `HISTORY_MAX_POINTS` | Max points of a chart (50-2000) | ❌ No | 300 |
+| `DATABASE_PATH` | File of the history | ❌ No | /data/monitoring.sqlite3 |
 
 ### Docker Access
 
-The bot has one volume, `bot-data`, with the silence and the killed processes counter, and reads `/sys/fs/cgroup` of the host (read only) for the limits of the containers. Only `docker-proxy` mounts the Docker socket, on an internal network that nothing else uses.
+The bot has one volume, `bot-data`, with the silence, the killed processes counter and the history of the metrics, and reads `/sys/fs/cgroup` of the host (read only) for the limits of the containers. Only `docker-proxy` mounts the Docker socket, on an internal network that nothing else uses.
 CPU, memory and uptime are those of the host; on macOS, those of the Docker Desktop virtual machine.
 
 ## 🎨 Bot Avatar

@@ -11,6 +11,10 @@ docker==7.1.0
 # Scheduling
 APScheduler==3.10.4
 
+# Mini App: private API and static files
+fastapi==0.170.6
+uvicorn==0.58.0
+
 # Type checking
-pydantic==2.6.1
+pydantic==2.14.4
 pydantic-settings==2.1.0

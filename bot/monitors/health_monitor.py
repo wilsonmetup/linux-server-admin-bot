@@ -3,7 +3,9 @@ Periodic checks and what the bot tells on its own initiative.
 Readings run in a thread: with the server under pressure they are slow, and the bot must keep answering.
 """
 import asyncio
+import math
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -13,7 +15,7 @@ from telegram.ext import Application
 
 from bot import texts
 from bot.monitors.oom_watcher import OomWatcher
-from bot.services import AlertManager, ContainerMonitor, DockerUnavailable, Outbox, SystemMonitor
+from bot.services import AlertManager, ContainerMonitor, DockerUnavailable, MetricsSampler, Outbox, SystemMonitor
 from config import get_logger, settings
 from config.constants import AlertType
 from silenzia import Silence
@@ -33,12 +35,14 @@ class HealthMonitor:
         bot_app: Application,
         containers: Optional[ContainerMonitor] = None,
         oom_watcher: Optional[OomWatcher] = None,
+        sampler: Optional[MetricsSampler] = None,
     ) -> None:
         self.system_monitor = system_monitor
         self.alert_manager = alert_manager
         self.bot_app = bot_app
         self.containers = containers
         self.oom_watcher = oom_watcher
+        self.sampler = sampler
         self.scheduler: Optional[AsyncIOScheduler] = None
         self.silence = Silence(settings.data_dir)
         self.outbox = Outbox(bot_app.bot, settings.allowed_user_ids)
@@ -165,6 +169,13 @@ class HealthMonitor:
             (self.check_container_ooms, 15),
         ):
             self.scheduler.add_job(job, trigger=IntervalTrigger(seconds=seconds), id=job.__name__)
+        if self.sampler:
+            # From a point of the grid of the samples: near the middle of two, a small delay would move one on the other
+            every = settings.metrics_interval_seconds
+            first = datetime.fromtimestamp(math.ceil(time.time() / every) * every, timezone.utc)
+            self.scheduler.add_job(
+                self.sampler.run, trigger=IntervalTrigger(seconds=every, start_date=first), id="sampler"
+            )
         self.scheduler.start()
         logger.info(f"Health monitor started (interval: {settings.alert_check_interval}s)")
 

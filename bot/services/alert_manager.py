@@ -1,15 +1,18 @@
 """
 Decides when a metric enters and leaves the alert state: one message for each change, none in between.
 """
+from collections import deque
 from dataclasses import replace
 from datetime import datetime
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Deque, Dict, List, Optional, Set, Tuple
 
 from bot.models import Alert
 from config import get_logger
 from config.constants import AlertType
 
 logger = get_logger(__name__)
+
+ENDED_KEPT = 50
 
 
 class AlertManager:
@@ -34,6 +37,7 @@ class AlertManager:
         self.confirm_checks = confirm_checks
         self._active: Dict[Tuple[AlertType, str], Alert] = {}
         self._pending: Dict[Tuple[AlertType, str], Tuple[int, datetime]] = {}
+        self._ended: Deque[Alert] = deque(maxlen=ENDED_KEPT)
 
     def check(self, alert_type: AlertType, percent: float, detail: str = "", subject: str = "") -> Optional[Alert]:
         """Return the alert if it starts now, or the same alert with its end time if it ends now."""
@@ -57,7 +61,9 @@ class AlertManager:
         if current:
             del self._active[key]
             logger.info(f"Alert ended: {alert_type.value} {subject} at {percent:.1f}%")
-            return replace(current, resolved=first)
+            ended = replace(current, resolved=first)
+            self._ended.append(ended)
+            return ended
 
         alert = Alert(alert_type, percent, threshold, detail, since=first, subject=subject)
         self._active[key] = alert
@@ -70,3 +76,7 @@ class AlertManager:
 
     def active(self) -> List[Alert]:
         return list(self._active.values())
+
+    def ended(self) -> List[Alert]:
+        """Last alerts that ended since the bot started, the newest first."""
+        return list(reversed(self._ended))

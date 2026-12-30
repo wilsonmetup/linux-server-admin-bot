@@ -1,9 +1,11 @@
 """
 Configuration settings using Pydantic for validation and type safety.
 """
-from typing import List
+import logging
+from typing import Any, List, Optional
+from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationError, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -66,6 +68,54 @@ class Settings(BaseSettings):
 
     # CPU and memory of the containers
     cgroup_dir: str = Field(default="/host/cgroup", description="Where the host /sys/fs/cgroup is mounted")
+
+    # History of the metrics
+    database_path: str = Field(default="", description="SQLite file; empty: monitoring.sqlite3 in data_dir")
+    metrics_interval_seconds: int = Field(default=60, ge=10, le=3600, description="Seconds between two samples")
+    history_retention_days: int = Field(default=30, ge=1, le=365, description="Days of history to keep")
+    history_max_points: int = Field(default=300, ge=50, le=2000, description="Max points of a chart")
+
+    # Mini App: without a URL the HTTP server does not start
+    webapp_url: Optional[str] = Field(default=None, description="Public https address of the Mini App")
+    webapp_host: str = Field(default="0.0.0.0", description="Address to listen on, inside the container")
+    webapp_port: int = Field(default=8080, ge=1, le=65535, description="Port to listen on")
+    webapp_auth_max_age_seconds: int = Field(
+        default=300, ge=30, le=3600, description="Max age of the Telegram login data"
+    )
+    webapp_session_minutes: int = Field(default=60, ge=5, le=1440, description="Length of a Mini App session")
+    webapp_rate_limit: int = Field(default=120, ge=10, description="Max API calls per minute and user")
+    webapp_static_dir: str = Field(default="/app/webapp", description="Built frontend")
+
+    @field_validator("webapp_url")
+    @classmethod
+    def validate_webapp_url(cls, v: Optional[str]) -> Optional[str]:
+        """Telegram opens a Mini App only over https."""
+        if not v or not v.strip():
+            return None
+        parts = urlsplit(v.strip())
+        if parts.scheme != "https" or not parts.hostname:
+            raise ValueError("WEBAPP_URL must be an https address")
+        return v.strip()
+
+    @field_validator(
+        "metrics_interval_seconds", "history_retention_days", "history_max_points", "webapp_url", "webapp_port",
+        "webapp_auth_max_age_seconds", "webapp_session_minutes", "webapp_rate_limit",
+        mode="wrap",
+    )
+    @classmethod
+    def optional_part(cls, v: Any, check: ValidatorFunctionWrapHandler, info: ValidationInfo) -> Any:
+        """A mistake in the Mini App or in the history must not stop the alerts: back to the default."""
+        try:
+            return check(v)
+        except ValidationError as e:
+            name = info.field_name or ""
+            default = cls.model_fields[name].default
+            logging.getLogger(__name__).error(f"{name.upper()} ignored, using {default}: {e.errors()[0]['msg']}")
+            return default
+
+    @property
+    def history_file(self) -> str:
+        return self.database_path or f"{self.data_dir}/monitoring.sqlite3"
 
     @field_validator("telegram_allowed_user_ids")
     @classmethod

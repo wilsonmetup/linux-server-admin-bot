@@ -1,0 +1,15 @@
+# Mini App behind Caddy, which gets the TLS certificate by itself. Caddy must join the network
+# linux-server-admin-bot_webapp; the domain must point to this server. Steps in README, "Mini App".
+monitor.example.com {
+	encode
+	request_body {
+		max_size 16KB
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy linux-server-admin-bot:8080 {
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 40s
+		}
+	}
+}
