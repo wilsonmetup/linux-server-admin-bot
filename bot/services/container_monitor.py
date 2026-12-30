@@ -31,6 +31,7 @@ class ContainerLoad:
     memory_used: int
     memory_limit: int
     memory_limited: bool
+    id: str = ""
 
     @property
     def memory_percent(self) -> float:
@@ -178,7 +179,7 @@ class ContainerMonitor:
         if before and used >= before[0] and now > before[1]:
             percent = min(100.0, 100 * (used - before[0]) / ((now - before[1]) * 1_000_000 * cpus))
         return ContainerLoad(
-            self._names[cid], percent, cpus, limited, memory.used, memory.limit, memory.limited
+            self._names[cid], percent, cpus, limited, memory.used, memory.limit, memory.limited, cid
         )
 
     def _read_memory(self, folder: Path) -> Optional[MemoryReading]:

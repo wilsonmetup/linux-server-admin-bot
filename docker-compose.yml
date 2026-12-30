@@ -1,11 +1,12 @@
 # Read-only bot: it reaches Docker only through the proxy, which allows just the GET calls below.
 # events and logs are open to tell which container ran out of memory and why.
 # /containers/<id>/json stays closed on purpose: it returns the env variables, passwords included.
+# The Mini App has no public port: only the HTTPS proxy joins the webapp network and reaches it, see README.
 name: linux-server-admin-bot
 
 services:
   linux-server-admin-bot:
-    image: linux-server-admin-bot:v0.1.3
+    image: linux-server-admin-bot:v0.1.4
     build: .
     container_name: linux-server-admin-bot
     restart: unless-stopped
@@ -27,10 +28,20 @@ services:
       RATE_LIMIT_PERIOD: ${RATE_LIMIT_PERIOD:-60}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: ${TZ:-Europe/Rome}
+      METRICS_INTERVAL_SECONDS: ${METRICS_INTERVAL_SECONDS:-60}
+      HISTORY_RETENTION_DAYS: ${HISTORY_RETENTION_DAYS:-30}
+      HISTORY_MAX_POINTS: ${HISTORY_MAX_POINTS:-300}
+      DATABASE_PATH: ${DATABASE_PATH:-/data/monitoring.sqlite3}
+      WEBAPP_URL: ${WEBAPP_URL:-}
+      WEBAPP_PORT: ${WEBAPP_PORT:-8080}
+      WEBAPP_AUTH_MAX_AGE_SECONDS: ${WEBAPP_AUTH_MAX_AGE_SECONDS:-300}
+      WEBAPP_SESSION_MINUTES: ${WEBAPP_SESSION_MINUTES:-60}
+      WEBAPP_RATE_LIMIT: ${WEBAPP_RATE_LIMIT:-120}
       DOCKER_HOST: tcp://docker-proxy:2375
     networks:
       - docker-api
       - telegram
+      - webapp
     read_only: true
     tmpfs:
       - /tmp:size=32m,mode=1777
@@ -83,6 +94,9 @@ networks:
   docker-api:
     internal: true
   telegram:
+  webapp:
+    name: linux-server-admin-bot_webapp
+    internal: true
 
 volumes:
   bot-data:

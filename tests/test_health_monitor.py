@@ -240,3 +240,13 @@ async def test_the_check_does_not_block_the_bot(start, server):
 
     assert time.monotonic() - began < 0.2
     await check
+
+
+async def test_the_samples_are_taken_on_their_grid(start):
+    monitor = start()
+    monitor.sampler = SimpleNamespace(run=AsyncMock(__name__="run"))
+    monitor.start()
+    try:
+        assert monitor.scheduler.get_job("sampler").next_run_time.timestamp() % settings.metrics_interval_seconds == 0
+    finally:
+        monitor.stop()

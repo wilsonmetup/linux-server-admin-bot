@@ -75,3 +75,10 @@ def test_killed_processes_come_from_the_kernel_counter(system_monitor, tmp_path)
 
     assert system_monitor.get_oom_kills(str(vmstat)) == 826
     assert system_monitor.get_oom_kills(str(tmp_path / "missing")) is None
+
+
+def test_the_cores_and_the_total_are_measured_together(monkeypatch):
+    asked = []
+    monkeypatch.setattr("psutil.cpu_percent", lambda interval, percpu=False: asked.append((interval, percpu)) or [10.0, 25.0])
+    metrics = SystemMonitor().get_cpu_metrics()
+    assert (metrics.percent, metrics.per_cpu, asked) == (17.5, [10.0, 25.0], [(1.0, True)])

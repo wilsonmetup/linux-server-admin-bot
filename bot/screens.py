@@ -12,6 +12,7 @@ from bot import texts
 from bot.services import AlertManager, DockerManager, DockerUnavailable, SystemMonitor
 from bot.services.docker_manager import project_key
 from bot.utils.keyboards import (
+    get_app_keyboard,
     get_back_to_main_keyboard,
     get_container_detail_keyboard,
     get_container_list_keyboard,
@@ -19,6 +20,7 @@ from bot.utils.keyboards import (
     get_docker_retry_keyboard,
     get_main_menu_keyboard,
 )
+from config import settings
 from silenzia import Silence, parse_minutes
 
 PER_PAGE = 10
@@ -47,6 +49,11 @@ class Screens:
 
     async def help(self) -> Screen:
         return Screen(texts.help_text())
+
+    async def app(self) -> Screen:
+        if not settings.webapp_url:
+            return Screen(texts.APP_OFF)
+        return Screen(texts.APP, get_app_keyboard(settings.webapp_url))
 
     async def author(self) -> Screen:
         return Screen(texts.AUTHOR)

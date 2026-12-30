@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 COMMANDS = {
     "start": "🚀 Menu principale",
+    "app": "📱 Mini App con i grafici",
     "status": "📊 Riepilogo del server",
     "cpu": "🖥️ Processore",
     "memory": "💾 Memoria",
@@ -31,6 +32,9 @@ COMMANDS = {
 GENERIC_ERROR = "❌ Qualcosa è andato storto. I dettagli sono nel log del bot."
 UNKNOWN_ACTION = "Comando non riconosciuto. Scrivi /start per aprire il menu."
 WELCOME = "🚀 <b>Linux Server Admin Bot</b>\n\nCosa vuoi vedere?"
+APP = "📱 <b>Mini App</b>\n\nSituazione, container e grafici, in sola lettura."
+APP_OFF = "📱 <b>Mini App</b>\n\nNon è ancora configurata: manca il suo indirizzo (<code>WEBAPP_URL</code>)."
+APP_MENU = "Monitor"
 SILENCE_USAGE = (
     "🔕 <b>Fermare gli avvisi</b>\n\n"
     "Scrivi la durata in minuti o in ore:\n"

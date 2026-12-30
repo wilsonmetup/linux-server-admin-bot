@@ -81,7 +81,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
 
     # The socket group differs on every host (on macOS it is 0): read it as a container sees it
     if ! grep -q "^DOCKER_GID=[0-9]" .env; then
-        SOCKET_GID=$(docker run --rm -v /var/run/docker.sock:/s:ro linux-server-admin-bot:v0.1.3 stat -c %g /s)
+        SOCKET_GID=$(docker run --rm -v /var/run/docker.sock:/s:ro linux-server-admin-bot:v0.1.4 stat -c %g /s)
         sed -i.bak "/^DOCKER_GID=/d" .env && rm .env.bak && chmod 600 .env
         echo "DOCKER_GID=$SOCKET_GID" >> .env
         echo "Docker socket group: $SOCKET_GID"

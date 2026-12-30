@@ -11,3 +11,8 @@ logs/
 # Development files
 .vscode/
 .idea/
+
+# Rebuilt inside the image
+.git
+frontend/node_modules/
+frontend/dist/
