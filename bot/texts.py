@@ -229,9 +229,10 @@ def container_oom(report: "OomReport") -> str:
     if report.memory:
         m = report.memory
         text += f"<b>Ultima lettura:</b> {_memory_use(m)} ({100 * m.used / m.limit:.0f}%), {_seconds_before(report)}\n"
-    log = "\n".join(line[:300] for line in report.log)[-_LOG_CHARS:]
+    log = "\n".join(line[:300] for line in report.log)
+    log = log.encode("utf-16-le")[-2 * _LOG_CHARS:].decode("utf-16-le", "ignore")
     if not log:
-        return text + "\nNessuna riga di log disponibile."
+        return text + "\nNessuna riga di log nei 10 minuti prima."
     return f"{text}\n<b>Ultime righe del log</b>\n<pre>{escape(log, quote=False)}</pre>"
 
 

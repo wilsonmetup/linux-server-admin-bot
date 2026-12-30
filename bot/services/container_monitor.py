@@ -3,6 +3,7 @@ CPU and memory of each container against its own limits, read from the cgroup fi
 Docker tells the CPU limit only in inspect, which stays closed because it returns the env secrets.
 """
 import os
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -62,10 +63,11 @@ class ContainerMonitor:
         self._names: Dict[str, str] = {}
         self._cpu_before: Dict[str, Tuple[int, float]] = {}
         self._memory: Dict[str, MemoryReading] = {}
-        self._events: Dict[Path, Tuple[int, int]] = {}
+        self._events: Dict[Path, Tuple[Optional[int], int, int]] = {}
         self._scopes: Dict[str, Optional[int]] = {}
         self._shared: Tuple[float, bool] = (float("-inf"), False)
         self._told_missing = False
+        self._lock = threading.RLock()
 
     def read(self) -> List[ContainerLoad]:
         """Usage of the running containers; the CPU is the average since the previous call, None the first time."""
@@ -82,14 +84,18 @@ class ContainerMonitor:
 
     def sample_memory(self) -> None:
         """Keep a recent memory reading of the known containers, to show what came before an OOM."""
-        for cid in self._names:
+        with self._lock:
+            self._sample_memory()
+
+    def _sample_memory(self) -> None:
+        for cid in list(self._names):
             folder = self._folder(cid)
             reading = folder and self._read_memory(folder)
             if reading:
                 self._memory[cid] = reading
                 self._scopes[cid] = self._inode(folder)
-                self._events.setdefault(folder, self._read_events(folder) or (0, 0))
-                self._events.setdefault(folder.parent, self._read_events(folder.parent) or (0, 0))
+                self._follow(folder)
+                self._follow(folder.parent)
 
     def last_memory(self, cid: str) -> Optional[MemoryReading]:
         return self._memory.get(cid)
@@ -99,6 +105,10 @@ class ContainerMonitor:
         Tell if the container hit its own limit or the server ran out of memory. To be called as soon as it happens.
         If the container is already gone, so are its counters: then the ones of the parent answer, for all together.
         """
+        with self._lock:
+            return self._explain_kill(cid)
+
+    def _explain_kill(self, cid: str) -> OomKills:
         folder, scope = self._folder(cid), self._scopes.get(cid)
         ooms, kills = self._take_rise(folder) if folder else (0, 0)
         shared = [self._take_rise(p) for p in (self.root / "system.slice", self.root / "docker") if p.is_dir()]
@@ -118,9 +128,17 @@ class ContainerMonitor:
             return (self._read_events(folder) or (0, 0))[1] == 0
         return self._inode(folder) != scope
 
+    def _follow(self, folder: Path) -> None:
+        """Move the starting point ahead, except when a kill is there and its event is still to come."""
+        if folder not in self._events or self._rise(folder)[1] == 0:
+            self._mark(folder)
+
+    def _mark(self, folder: Path) -> None:
+        self._events[folder] = (self._inode(folder), *(self._read_events(folder) or (0, 0)))
+
     def _take_rise(self, folder: Path) -> Tuple[int, int]:
         rise = self._rise(folder)
-        self._events[folder] = self._read_events(folder) or (0, 0)
+        self._mark(folder)
         return rise
 
     @staticmethod
@@ -131,10 +149,12 @@ class ContainerMonitor:
             return None
 
     def _rise(self, folder: Path) -> Tuple[int, int]:
-        now, before = self._read_events(folder) or (0, 0), self._events.get(folder, (0, 0))
-        if now[1] < before[1]:
-            before = (0, 0)
-        return now[0] - before[0], now[1] - before[1]
+        """A new folder on the same path is a restart: its counters start from zero."""
+        ooms, kills = self._read_events(folder) or (0, 0)
+        inode, ooms_before, kills_before = self._events.get(folder, (None, 0, 0))
+        if inode != self._inode(folder) or kills < kills_before:
+            return ooms, kills
+        return ooms - ooms_before, kills - kills_before
 
     def _folder(self, cid: str) -> Optional[Path]:
         for folder in (self.root / "system.slice" / f"docker-{cid}.scope", self.root / "docker" / cid):
