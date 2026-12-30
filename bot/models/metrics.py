@@ -105,6 +105,7 @@ class Alert:
     detail: str = ""
     since: datetime = field(default_factory=datetime.now)
     resolved: Optional[datetime] = None
+    subject: str = ""
 
 
 @dataclass

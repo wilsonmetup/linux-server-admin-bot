@@ -34,6 +34,13 @@ class Settings(BaseSettings):
         default=90, ge=1, le=100, description="Disk usage alert threshold (%)"
     )
 
+    container_cpu_alert_threshold: int = Field(
+        default=95, ge=1, le=100, description="Alert threshold for the CPU given to a container (%)"
+    )
+    container_memory_alert_threshold: int = Field(
+        default=70, ge=1, le=100, description="Alert threshold for the memory given to a container (%)"
+    )
+
     # Alert Settings
     alert_check_interval: int = Field(
         default=300, ge=60, description="Alert check interval in seconds"
@@ -56,6 +63,9 @@ class Settings(BaseSettings):
 
     # Silence and killed processes counter: a volume, to survive a restart
     data_dir: str = Field(default="/data", description="Folder of the bot state")
+
+    # CPU and memory of the containers
+    cgroup_dir: str = Field(default="/host/cgroup", description="Where the host /sys/fs/cgroup is mounted")
 
     @field_validator("telegram_allowed_user_ids")
     @classmethod

@@ -27,6 +27,8 @@ Telegram bot for monitoring Ubuntu servers. Monitor system resources and receive
 ### 🔔 Automated Alerts
 - Configurable thresholds for CPU, RAM, and disk
 - One message when a problem starts and one when it ends, only if it lasts (`ALERT_CONFIRM_CHECKS`)
+- CPU and memory of each container against its own limits (95% and 70% by default)
+- Container out of memory: the cause, its state and the last log lines, with secrets hidden
 - Processes killed by the kernel for lack of memory, at most one message per hour
 - Messages are sent again when Telegram was unreachable
 - `/silenzia 60` holds the alerts, for example during a deploy; it only affects the bot's own messages
@@ -36,7 +38,7 @@ The bot writes in Italian; all its texts are in `bot/texts.py`.
 ### 🔒 Security
 - Only the listed users, only in private chats; everyone else gets no answer
 - Rate limiting per user, buttons included
-- Docker is reached through a socket proxy that allows four GET calls and nothing else
+- Docker is reached through a socket proxy that allows six GET calls and nothing else (version, list, stats, logs, events, ping)
 - `docker inspect` is not allowed, because it returns the environment variables of the containers
 - No host network, no host PID namespace, read-only filesystem, no capabilities
 - The bot token is masked in the logs
@@ -173,6 +175,8 @@ linux-server-admin-bot/
 | `CPU_ALERT_THRESHOLD` | CPU usage alert threshold (%) | ❌ No | 80 |
 | `MEMORY_ALERT_THRESHOLD` | Memory usage alert threshold (%) | ❌ No | 80 |
 | `DISK_ALERT_THRESHOLD` | Disk usage alert threshold (%) | ❌ No | 90 |
+| `CONTAINER_CPU_ALERT_THRESHOLD` | CPU given to a container, alert threshold (%) | ❌ No | 95 |
+| `CONTAINER_MEMORY_ALERT_THRESHOLD` | Memory given to a container, file cache excluded, alert threshold (%) | ❌ No | 70 |
 | `ALERT_CHECK_INTERVAL` | Alert check interval (seconds) | ❌ No | 300 |
 | `ALERT_CONFIRM_CHECKS` | Checks in a row to start or end an alert | ❌ No | 2 |
 | `RATE_LIMIT_CALLS` | Max calls per period, buttons included | ❌ No | 30 |
@@ -183,7 +187,7 @@ linux-server-admin-bot/
 
 ### Docker Access
 
-The bot has one volume, `bot-data`, with the silence and the killed processes counter. Only `docker-proxy` mounts the Docker socket, on an internal network that nothing else uses.
+The bot has one volume, `bot-data`, with the silence and the killed processes counter, and reads `/sys/fs/cgroup` of the host (read only) for the limits of the containers. Only `docker-proxy` mounts the Docker socket, on an internal network that nothing else uses.
 CPU, memory and uptime are those of the host; on macOS, those of the Docker Desktop virtual machine.
 
 ## 🎨 Bot Avatar

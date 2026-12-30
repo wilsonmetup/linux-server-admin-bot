@@ -23,7 +23,7 @@ API = "a" * 64
 PUBLISH = "b" * 64
 PORTAINER = "c" * 64
 
-ALLOWED = re.compile(r"^(/v1\.\d+)?/(_ping|version|containers/json|containers/[0-9a-f]+/stats)$")
+ALLOWED = re.compile(r"^(/v1\.\d+)?/(_ping|version|containers/json|events|containers/[0-9a-f]+/(stats|logs))$")
 
 
 def _container(cid, name, state, status, service=None, project="shop"):

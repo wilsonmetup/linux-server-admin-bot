@@ -2,12 +2,13 @@
 Read-only view of Docker.
 Uses only calls the socket proxy allows: /containers/<id>/json is never read, it exposes the env secrets.
 """
+import json
 import re
 import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, Iterator, List, Optional
 
 import docker
 
@@ -74,14 +75,57 @@ class DockerManager:
     def __init__(self) -> None:
         self._client = None
 
+    def _api(self):
+        if self._client is None:
+            self._client = docker.from_env(timeout=10)
+        return self._client.api
+
     def _raw_containers(self) -> List[dict]:
         try:
-            if self._client is None:
-                self._client = docker.from_env(timeout=10)
-            return self._client.api.containers(all=True)
+            return self._api().containers(all=True)
         except Exception as e:
             logger.warning(f"Docker did not answer: {type(e).__name__}: {e}")
             raise DockerUnavailable from e
+
+    def running_names(self) -> Dict[str, str]:
+        """Full name of each running container, by ID."""
+        return {c["Id"]: self._base_fields(c)["name"] for c in self._raw_containers() if c.get("State") == "running"}
+
+    def states(self) -> Dict[str, str]:
+        return {c["Id"]: c.get("State", "") for c in self._raw_containers()}
+
+    def oom_events(self, since: float) -> Iterator[dict]:
+        """Wait for the OOM events and give them one by one, until the connection closes."""
+        api = self._api()
+        filters = json.dumps({"type": ["container"], "event": ["oom"]})
+        params = {"since": int(since), "filters": filters}
+        with api._get(api._url("/events"), params=params, stream=True, timeout=(10, None)) as response:
+            api._raise_for_status(response)
+            logger.info("Listening to the OOM events of the containers")
+            for line in response.iter_lines(chunk_size=None):
+                if line:
+                    yield json.loads(line)
+
+    def last_log_lines(self, container_id: str, until: float, lines: int) -> List[str]:
+        """Last lines written before a moment. Not client.api.logs(): it calls inspect."""
+        api = self._api()
+        params = {"stdout": 1, "stderr": 1, "tail": lines, "until": f"{until:.3f}"}
+        response = api._get(api._url("/containers/{0}/logs", container_id), params=params)
+        api._raise_for_status(response)
+        text = self._without_frames(response.content).decode("utf-8", "replace")
+        return [line.rstrip() for line in text.splitlines() if line.strip()][-lines:]
+
+    @staticmethod
+    def _without_frames(data: bytes) -> bytes:
+        """Without a terminal Docker puts 8 bytes before each piece: stream, three zeros, length."""
+        pieces, at = [], 0
+        while at < len(data):
+            if data[at] > 2 or data[at + 1:at + 4] != b"\0\0\0":
+                return data
+            end = at + 8 + int.from_bytes(data[at + 4:at + 8], "big")
+            pieces.append(data[at + 8:end])
+            at = end
+        return b"".join(pieces)
 
     def list_containers(self) -> List[ContainerInfo]:
         """List all containers, running first, named after their compose service when unique in the project."""
