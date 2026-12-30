@@ -16,6 +16,8 @@ from config import get_logger
 
 logger = get_logger(__name__)
 
+LOG_WINDOWS = (30, 600)
+
 
 class DockerUnavailable(Exception):
     """Docker did not answer: not the same as having no containers."""
@@ -107,13 +109,21 @@ class DockerManager:
                     yield json.loads(line)
 
     def last_log_lines(self, container_id: str, until: float, lines: int) -> List[str]:
-        """Last lines written before a moment. Not client.api.logs(): it calls inspect."""
+        """
+        Last lines written before a moment. Not client.api.logs(): it calls inspect.
+        No tail: Docker applies it before until, and after a restart only the lines of the new start would count.
+        """
         api = self._api()
-        params = {"stdout": 1, "stderr": 1, "tail": lines, "until": f"{until:.3f}"}
-        response = api._get(api._url("/containers/{0}/logs", container_id), params=params)
-        api._raise_for_status(response)
-        text = self._without_frames(response.content).decode("utf-8", "replace")
-        return [line.rstrip() for line in text.splitlines() if line.strip()][-lines:]
+        found = []
+        for seconds in LOG_WINDOWS:
+            params = {"stdout": 1, "stderr": 1, "since": f"{until - seconds:.3f}", "until": f"{until:.3f}"}
+            response = api._get(api._url("/containers/{0}/logs", container_id), params=params)
+            api._raise_for_status(response)
+            text = self._without_frames(response.content).decode("utf-8", "replace")
+            found = [line.rstrip() for line in text.splitlines() if line.strip()][-lines:]
+            if len(found) >= lines:
+                break
+        return found
 
     @staticmethod
     def _without_frames(data: bytes) -> bytes:

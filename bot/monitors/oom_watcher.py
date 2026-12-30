@@ -16,7 +16,9 @@ logger = get_logger(__name__)
 
 PAUSE_SECONDS = 3600
 SETTLE_SECONDS = 3
-RETRY_SECONDS = 60
+RETRY_SECONDS = (5, 60)
+BEFORE_START_SECONDS = 120
+LOG_AFTER_SECONDS = 0.2
 LOG_LINES = 12
 
 
@@ -51,12 +53,14 @@ class OomWatcher:
         self._reports: Dict[str, OomReport] = {}
         self._told_at: Dict[str, float] = {}
         self._names: set = set()
+        self._started = 0.0
 
     def start(self) -> None:
         threading.Thread(target=self._listen, name="oom-events", daemon=True).start()
 
     def _listen(self) -> None:
-        since, last = time.time(), 0
+        self._started = time.time()
+        since, last, wait = self._started - BEFORE_START_SECONDS, 0, RETRY_SECONDS[0]
         try:
             self.containers.read()
         except DockerUnavailable:
@@ -66,18 +70,20 @@ class OomWatcher:
                 for event in self.docker.oom_events(since):
                     if event["timeNano"] <= last:
                         continue
-                    last, since = event["timeNano"], event["time"]
+                    last, since, wait = event["timeNano"], event["time"], RETRY_SECONDS[0]
                     self.on_event(event)
                 logger.warning("The Docker event stream closed")
             except Exception as e:
                 logger.warning(f"OOM events of the containers not available: {type(e).__name__}: {e}")
-            time.sleep(RETRY_SECONDS)
+            time.sleep(wait)
+            wait = min(wait * 2, RETRY_SECONDS[1])
 
     def on_event(self, event: dict) -> None:
         cid = event["Actor"]["ID"]
         name = event["Actor"].get("Attributes", {}).get("name") or cid[:12]
         logger.warning(f"Container out of memory: {name}")
-        kills = self.containers.explain_kill(cid)
+        happened_before = event["timeNano"] / 1e9 < self._started
+        kills = OomKills(own_limit=None, certain=False) if happened_before else self.containers.explain_kill(cid)
         with self._lock:
             before = self._events.get(cid)
             if before and (kills.own_limit is None or before.kills.certain):
@@ -129,7 +135,7 @@ class OomWatcher:
 
     def _log(self, event: _Event) -> List[str]:
         try:
-            return [redact(line) for line in self.docker.last_log_lines(event.cid, event.at + 1, LOG_LINES)]
+            return [redact(line) for line in self.docker.last_log_lines(event.cid, event.at + LOG_AFTER_SECONDS, LOG_LINES)]
         except Exception as e:
             logger.warning(f"Log of {event.name} not available: {type(e).__name__}")
             return []

@@ -2,6 +2,7 @@
 Alerts of each container: CPU and memory against its own limits, and out of memory with cause and log.
 """
 import time
+from html import unescape
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -240,12 +241,13 @@ async def test_the_server_message_names_the_containers(monitor, cgroup, bot):
     assert "Container coinvolti:</b> shop-worker-1" in _sent(bot)[0]
 
 
-async def test_a_long_log_fits_in_a_telegram_message(monitor, docker, cgroup, bot):
-    docker.log = ["<é&" * 500] * 12
+@pytest.mark.parametrize("text_line", ["<é&", "🔥"])
+async def test_a_long_log_fits_in_a_telegram_message(text_line, monitor, docker, cgroup, bot):
+    docker.log = [text_line * 500] * 12
     _oom(monitor)
     await monitor.check_container_ooms()
     [text] = _sent(bot)
-    assert text.endswith("</pre>") and len(text.replace("&lt;", "<").replace("&amp;", "&")) < 4096
+    assert text.endswith("</pre>") and len(unescape(text).encode("utf-16-le")) / 2 < 4096
 
 
 @pytest.mark.parametrize("line, secret", [
@@ -255,6 +257,18 @@ async def test_a_long_log_fits_in_a_telegram_message(monitor, docker, cgroup, bo
     ("SMTP_PASS=corta", "corta"),
     ("resetToken=xyz", "xyz"),
     ("GET /bot123456:AAH3kd93jfKD93jfkdKD93jfkd93jfKd/getMe", "AAH3kd93jfKD93jfkdKD93jfkd93jfKd"),
+    (r'{"msg": "{\"password\": \"finta1\"}"}', "finta1"),
+    ("Authorization: Token finto1", "finto1"),
+    ("[('authorization', 'finto1')]", "finto1"),
+    ("Cookie: a=1; sid=finto1", "finto1"),
+    ("GET /cb?a=1&sig=finto1&code=finto2", "finto"),
+    ("id AKIAABCDEFGHIJKLMNOP", "AKIA"),
+    ("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC+BKcwggSjAgEAAoIB/AQC7", "MIIE"),
+    ("postgresql://u:pa/finto1@host/db", "finto1"),
+    ("run --password finto1", "finto1"),
+    ("mysql -u root -pfinto1 db", "finto1"),
+    ("SMTP_PSW=finto1", "finto1"),
+    ("PASSWORD=due finto1", "finto1"),
     ("using sk-proj-a1b2c3d4e5f6a1b2c3d4e5f6", "a1b2c3d4e5f6"),
 ])
 def test_secrets_do_not_leave_with_the_log(line, secret):
@@ -264,6 +278,8 @@ def test_secrets_do_not_leave_with_the_log(line, secret):
 @pytest.mark.parametrize("line", [
     "[2026-12-30 11:00:01] Task agents.plan_period[7f8c1f52-0b7e-4e0f-9d3a-1f6c2b7a9e10] received in 3.2s",
     "celery@editorial-platform-worker-1 ready, 512 MB",
+    "model ok input_tokens=1200 output_tokens: 300 in 4s",
+    "KeyError: 'title' in /usr/local/lib/python3.11/site-packages/celery/app/trace.py line 453",
 ])
 def test_a_normal_log_line_stays_readable(line):
     assert redact(line) == line
@@ -273,3 +289,64 @@ def test_log_pieces_are_joined_and_a_terminal_log_stays_as_it_is():
     frames = b"\x01\0\0\0\0\0\0\x05ciao\n" + b"\x02\0\0\0\0\0\0\x04a\nb\n"
     assert DockerManager._without_frames(frames) == b"ciao\na\nb\n"
     assert DockerManager._without_frames(b"ciao\n") == b"ciao\n"
+
+
+def test_a_huge_word_does_not_block_the_bot():
+    began = time.process_time()
+    redact("a1b2" * 50_000)
+    assert time.process_time() - began < 0.5
+
+
+def test_the_log_is_asked_by_time_and_never_with_tail():
+    asked = []
+
+    def get(url, params):
+        asked.append(params)
+        return SimpleNamespace(content=b"una\n" if len(asked) == 1 else b"riga\n" * 20)
+
+    manager = DockerManager()
+    manager._client = SimpleNamespace(
+        api=SimpleNamespace(_get=get, _url=lambda *a: "", _raise_for_status=lambda r: None)
+    )
+    assert manager.last_log_lines(WORKER, 1000.0, 12) == ["riga"] * 12
+    assert [(p["since"], p["until"], "tail" in p) for p in asked] == [
+        ("970.000", "1000.000", False), ("400.000", "1000.000", False),
+    ]
+
+
+def _restart(cgroup, **counters):
+    folder = cgroup.root / "system.slice" / f"docker-{WORKER}.scope"
+    folder.rename(cgroup.root / f"old{time.monotonic_ns()}")
+    cgroup.write(WORKER, used=1, limit=GB, **counters)
+
+
+async def test_after_a_restart_the_old_counters_do_not_change_the_cause(monitor, cgroup, bot):
+    cgroup.write(WORKER, used=1, limit=GB, oom=5, kills=1)
+    await _checks(monitor, 1)
+    _restart(cgroup, oom=2, kills=2)
+    assert monitor.containers.explain_kill(WORKER).own_limit is True
+
+
+async def test_an_old_limit_reached_without_kills_is_not_the_cause_of_a_later_kill(monitor, cgroup, bot):
+    for counters in ({"oom": 1, "kills": 1}, {"oom": 3, "kills": 1}):
+        cgroup.write(WORKER, used=1, limit=GB, **counters)
+        await _checks(monitor, 1)
+    cgroup.write(WORKER, used=1, limit=GB, oom=3, kills=2)
+    assert monitor.containers.explain_kill(WORKER).own_limit is False
+
+
+async def test_a_reading_between_the_kill_and_its_event_keeps_the_cause(monitor, cgroup, bot):
+    cgroup.write(WORKER, used=1, limit=GB)
+    await _checks(monitor, 1)
+    cgroup.write(WORKER, used=1, limit=GB, oom=1, kills=1)
+    await _checks(monitor, 1)
+    kills = monitor.containers.explain_kill(WORKER)
+    assert (kills.own_limit, kills.certain) == (True, True)
+
+
+async def test_an_oom_before_the_start_is_told_without_a_cause(monitor, cgroup, bot):
+    cgroup.write(WORKER, used=1, limit=GB, oom=9, kills=9)
+    monitor.oom_watcher._started = time.time()
+    _oom(monitor, ago=30)
+    await monitor.check_container_ooms()
+    assert "non determinabile" in _sent(bot)[0]
