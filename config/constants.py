@@ -10,3 +10,5 @@ class AlertType(str, Enum):
     CPU = "cpu"
     MEMORY = "memory"
     DISK = "disk"
+    CONTAINER_CPU = "container_cpu"
+    CONTAINER_MEMORY = "container_memory"

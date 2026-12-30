@@ -4,10 +4,14 @@ Everything the bot writes in chat, in Italian and in Telegram HTML. Values from 
 import time
 from datetime import datetime
 from html import escape
-from typing import Iterable, List, Optional
+from typing import TYPE_CHECKING, Iterable, List, Optional
 
 from bot.models import Alert, CPUMetrics, DiskMetrics, MemoryMetrics, SystemStatus
+from bot.services.container_monitor import ContainerLoad, MemoryReading
 from config.constants import AlertType
+
+if TYPE_CHECKING:
+    from bot.monitors.oom_watcher import OomReport
 
 COMMANDS = {
     "start": "🚀 Menu principale",
@@ -54,6 +58,8 @@ _METRICS = {
     AlertType.CPU: ("CPU alta", "CPU tornata normale", "CPU"),
     AlertType.MEMORY: ("Memoria alta", "Memoria tornata normale", "Memoria"),
     AlertType.DISK: ("Disco quasi pieno", "Disco tornato normale", "Disco"),
+    AlertType.CONTAINER_CPU: ("CPU alta", "CPU tornata normale", "CPU di un container"),
+    AlertType.CONTAINER_MEMORY: ("Memoria alta", "Memoria tornata normale", "Memoria di un container"),
 }
 _STATUS = {
     "running": ("🟢", "acceso"),
@@ -63,6 +69,8 @@ _STATUS = {
     "exited": ("🔴", "fermo"),
     "dead": ("💀", "non recuperabile"),
 }
+CONTAINER_OFF = "il container non è più acceso"
+_LOG_CHARS = 2500
 _HEALTH = {"healthy": "sano", "unhealthy": "⚠️ con problemi", "starting": "in avvio"}
 
 
@@ -161,9 +169,75 @@ def uptime(info: dict) -> str:
     )
 
 
+def _where(alert: Alert) -> str:
+    return f" in {escape(alert.subject)}" if alert.subject else ""
+
+
+def _problem(alert: Alert) -> str:
+    kind = _METRICS[alert.alert_type][2]
+    return kind.replace("un container", escape(alert.subject)) if alert.subject else kind
+
+
+def container_cpu_detail(load: ContainerLoad) -> str:
+    cpus = f"{load.cpus:g} CPU"
+    given = f"{cpus} dedicate" if load.cpu_limited else f"tutte le {cpus} del server, non ha un limite suo"
+    return f"media dall'ultimo controllo, su {given}"
+
+
+def _memory_use(m) -> str:
+    return f"{_size(m.used)} su {_size(m.limit)} " + ("dedicati" if m.limited else "del server, non ha un limite suo")
+
+
+def container_memory_detail(load: ContainerLoad) -> str:
+    return _memory_use(MemoryReading(load.memory_used, load.memory_limit, load.memory_limited, datetime.now()))
+
+
+def _oom_cause(report: "OomReport") -> str:
+    kills, m = report.kills, report.memory
+    if kills.own_limit is None:
+        return "non determinabile dai contatori di Linux"
+    if kills.own_limit:
+        limit = f" di {_size(m.limit)}" if m and m.limited else ""
+        cause = f"il container ha superato il suo limite{limit}. Non è finita la memoria del server"
+    else:
+        cause = "è finita la memoria del server, non quella dedicata al container"
+    return cause if kills.certain else f"probabilmente {cause}"
+
+
+def _oom_state(report: "OomReport") -> str:
+    if report.state is None:
+        return "sconosciuto, Docker non risponde"
+    if report.state == "removed":
+        return "il container non c'è più"
+    if report.state != "running":
+        return _STATUS.get(report.state, ("", escape(report.state)))[1]
+    return "si è riavviato" if report.restarted else "acceso, è stato chiuso un suo processo interno"
+
+
+def _seconds_before(report: "OomReport") -> str:
+    return f"{_count(max(0, round((report.at - report.memory.at).total_seconds())), 'secondo', 'secondi')} prima"
+
+
+def container_oom(report: "OomReport") -> str:
+    times = f" ({report.times} volte)" if report.times > 1 else ""
+    text = (
+        f"🔥 <b>Memoria esaurita in {escape(report.name)}</b>{times}\n\n"
+        f"<b>Quando:</b> {_hour(report.at)}\n"
+        f"<b>Causa:</b> {_oom_cause(report)}\n"
+        f"<b>Adesso:</b> {_oom_state(report)}\n"
+    )
+    if report.memory:
+        m = report.memory
+        text += f"<b>Ultima lettura:</b> {_memory_use(m)} ({100 * m.used / m.limit:.0f}%), {_seconds_before(report)}\n"
+    log = "\n".join(line[:300] for line in report.log)[-_LOG_CHARS:]
+    if not log:
+        return text + "\nNessuna riga di log disponibile."
+    return f"{text}\n<b>Ultime righe del log</b>\n<pre>{escape(log, quote=False)}</pre>"
+
+
 def _open_problems(alerts: Iterable[Alert]) -> str:
     return "\n".join(
-        f"🔴 {_METRICS[a.alert_type][2]} al {a.percent:.1f}%, dalle {_hour(a.since)}" for a in alerts
+        f"🔴 {_problem(a)} al {a.percent:.1f}%, dalle {_hour(a.since)}" for a in alerts
     )
 
 
@@ -180,20 +254,23 @@ def alert_started(alert: Alert) -> str:
     icon = "🔴" if alert.percent > 95 else "⚠️"
     detail = f" ({escape(alert.detail)})" if alert.detail else ""
     return (
-        f"{icon} <b>{_METRICS[alert.alert_type][0]}: {alert.percent:.1f}%</b>{detail}\n\n"
+        f"{icon} <b>{_METRICS[alert.alert_type][0]}{_where(alert)}: {alert.percent:.1f}%</b>{detail}\n\n"
         f"Sopra la soglia ({alert.threshold:.0f}%) dalle {_hour(alert.since)}. Ti scrivo quando rientra."
     )
 
 
 def alert_ended(alert: Alert) -> str:
     lasted = _duration((alert.resolved - alert.since).total_seconds())
-    return f"✅ <b>{_METRICS[alert.alert_type][1]}: {alert.percent:.1f}%</b>\n\nÈ durato {lasted}."
+    value = CONTAINER_OFF if alert.detail == CONTAINER_OFF else f"{alert.percent:.1f}%"
+    return f"✅ <b>{_METRICS[alert.alert_type][1]}{_where(alert)}: {value}</b>\n\nÈ durato {lasted}."
 
 
-def oom_kills(number: int) -> str:
+def oom_kills(number: int, containers: Iterable[str] = ()) -> str:
+    names = ", ".join(map(escape, containers))
     return (
         f"🔥 <b>Memoria esaurita: {_count(number, 'processo ucciso', 'processi uccisi')}</b>\n\n"
         "Linux chiude processi quando la memoria finisce. Il container può risultare acceso lo stesso."
+        + (f"\n\n<b>Container coinvolti:</b> {names}" if names else "")
     )
 
 

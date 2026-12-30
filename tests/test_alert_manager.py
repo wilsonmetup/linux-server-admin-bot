@@ -55,6 +55,6 @@ def test_metrics_do_not_influence_each_other(manager):
 
 def test_the_alert_dates_from_the_first_high_reading(manager):
     manager.check(AlertType.CPU, 99)
-    first = manager._pending[AlertType.CPU][1]
+    first = manager._pending[(AlertType.CPU, "")][1]
 
     assert manager.check(AlertType.CPU, 99).since == first

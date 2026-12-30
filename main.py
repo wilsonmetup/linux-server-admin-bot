@@ -25,9 +25,9 @@ from telegram.ext import AIORateLimiter, Application, CallbackQueryHandler, Comm
 
 from bot import texts
 from bot.handlers import CallbackHandlers, CommandHandlers
-from bot.monitors import HealthMonitor
+from bot.monitors import HealthMonitor, OomWatcher
 from bot.screens import Screens
-from bot.services import AlertManager, DockerManager, SystemMonitor
+from bot.services import AlertManager, ContainerMonitor, DockerManager, SystemMonitor
 from bot.utils import is_authorized
 from config import get_logger, settings, setup_logging
 
@@ -60,6 +60,8 @@ class BotApplication:
             memory_threshold=settings.memory_alert_threshold,
             disk_threshold=settings.disk_alert_threshold,
             confirm_checks=settings.alert_confirm_checks,
+            container_cpu_threshold=settings.container_cpu_alert_threshold,
+            container_memory_threshold=settings.container_memory_alert_threshold,
         )
         self.app = (
             Application.builder()
@@ -68,9 +70,13 @@ class BotApplication:
             .concurrent_updates(True)
             .build()
         )
-        self.health_monitor = HealthMonitor(system_monitor, alert_manager, self.app)
+        docker = DockerManager()
+        containers = ContainerMonitor(docker, settings.cgroup_dir)
+        self.health_monitor = HealthMonitor(
+            system_monitor, alert_manager, self.app, containers, OomWatcher(docker, containers)
+        )
 
-        screens = Screens(system_monitor, alert_manager, DockerManager(), self.health_monitor.silence)
+        screens = Screens(system_monitor, alert_manager, docker, self.health_monitor.silence)
         commands = CommandHandlers(screens)
         for name in texts.COMMANDS:
             self.app.add_handler(CommandHandler(name, commands.command(name)))
