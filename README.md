@@ -27,7 +27,7 @@ Telegram bot for monitoring Ubuntu servers. Monitor system resources and receive
 ### 🔔 Automated Alerts
 - Configurable thresholds for CPU, RAM, and disk
 - One message when a problem starts and one when it ends, only if it lasts (`ALERT_CONFIRM_CHECKS`)
-- CPU and memory of each container against its own limits (95% and 70% by default)
+- CPU and memory of each container against its own limits (95% by default)
 - Container out of memory: the cause, its state and the last log lines, with secrets hidden
 - Processes killed by the kernel for lack of memory, at most one message per hour
 - Messages are sent again when Telegram was unreachable
@@ -176,7 +176,7 @@ linux-server-admin-bot/
 | `MEMORY_ALERT_THRESHOLD` | Memory usage alert threshold (%) | ❌ No | 80 |
 | `DISK_ALERT_THRESHOLD` | Disk usage alert threshold (%) | ❌ No | 90 |
 | `CONTAINER_CPU_ALERT_THRESHOLD` | CPU given to a container, alert threshold (%) | ❌ No | 95 |
-| `CONTAINER_MEMORY_ALERT_THRESHOLD` | Memory given to a container, file cache excluded, alert threshold (%) | ❌ No | 70 |
+| `CONTAINER_MEMORY_ALERT_THRESHOLD` | Memory given to a container, file cache excluded, alert threshold (%) | ❌ No | 95 |
 | `ALERT_CHECK_INTERVAL` | Alert check interval (seconds) | ❌ No | 300 |
 | `ALERT_CONFIRM_CHECKS` | Checks in a row to start or end an alert | ❌ No | 2 |
 | `RATE_LIMIT_CALLS` | Max calls per period, buttons included | ❌ No | 30 |

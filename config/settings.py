@@ -38,7 +38,7 @@ class Settings(BaseSettings):
         default=95, ge=1, le=100, description="Alert threshold for the CPU given to a container (%)"
     )
     container_memory_alert_threshold: int = Field(
-        default=70, ge=1, le=100, description="Alert threshold for the memory given to a container (%)"
+        default=95, ge=1, le=100, description="Alert threshold for the memory given to a container (%)"
     )
 
     # Alert Settings
